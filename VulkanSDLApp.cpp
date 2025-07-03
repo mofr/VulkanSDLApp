@@ -589,10 +589,11 @@ int main() {
 
     for (int x = 0; x < 6; x++) {
         for (int y = 0; y < 2; y++) {
+            static std::array baseColor = {glm::vec3(0.7f), glm::vec3(0.7f)};
             static std::array roughness = {0.1f, 0.25f, 0.4f, 0.6f, 0.75f, 0.9f};
             static std::array metallic = {0.0f, 1.0f};
             Material material {
-                .baseColorFactor = glm::vec3(0.7f),
+                .baseColorFactor = baseColor[y],
                 .roughnessFactor = roughness[x],
                 .metallicFactor = metallic[y],
             };
