@@ -385,23 +385,56 @@ std::vector<float> filterCubemapForRoughness(const ImageData& equirectangularIma
     return cubemapData;
 }
 
-int saveCubemapMipsToKtx2(const std::vector<std::vector<float>>& mipData, const char* filename, int baseFaceSize) {
+// Box-filters every face 2x2 -> 1.
+// Each texel of the smaller level covers exactly 4 texels of the same face, so nothing crosses face edges.
+// Differences in texel solid angles across a face are ignored.
+std::vector<float> downsampleCubemap(const std::vector<float>& src, int srcFaceSize) {
+    int dstFaceSize = srcFaceSize / 2;
+    std::vector<float> dst(6 * dstFaceSize * dstFaceSize * 3);
+    for (int face = 0; face < 6; ++face) {
+        for (int y = 0; y < dstFaceSize; ++y) {
+            for (int x = 0; x < dstFaceSize; ++x) {
+                for (int c = 0; c < 3; ++c) {
+                    auto at = [&](int sx, int sy) {
+                        return src[((face * srcFaceSize + sy) * srcFaceSize + sx) * 3 + c];
+                    };
+                    float sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                    dst[((face * dstFaceSize + y) * dstFaceSize + x) * 3 + c] = sum * 0.25f;
+                }
+            }
+        }
+    }
+    return dst;
+}
+
+// Full mip chain down to 1x1 faces. faceSize must be a power of two.
+std::vector<std::vector<float>> buildCubemapMipChain(std::vector<float> level0, int faceSize) {
+    std::vector<std::vector<float>> mips;
+    mips.push_back(std::move(level0));
+    for (int size = faceSize; size > 1; size /= 2) {
+        mips.push_back(downsampleCubemap(mips.back(), size));
+    }
+    return mips;
+}
+
+// layers[layer][mipLevel] holds RGB data of 6 faces. All layers must have the same base face size and mip count.
+int saveCubemapsToKtx2(const std::vector<std::vector<std::vector<float>>>& layers, const char* filename, int baseFaceSize, bool isArray) {
     ktxTexture2* texture;
     KTX_error_code result;
-    
+
     ktxTextureCreateInfo createInfo = {
         .vkFormat = VK_FORMAT_R32G32B32A32_SFLOAT,
         .baseWidth = static_cast<ktx_uint32_t>(baseFaceSize),
         .baseHeight = static_cast<ktx_uint32_t>(baseFaceSize),
         .baseDepth = 1,
         .numDimensions = 2,
-        .numLevels = static_cast<ktx_uint32_t>(mipData.size()),
-        .numLayers = 1,
+        .numLevels = static_cast<ktx_uint32_t>(layers[0].size()),
+        .numLayers = static_cast<ktx_uint32_t>(layers.size()),
         .numFaces = 6,
-        .isArray = false,
+        .isArray = isArray,
         .generateMipmaps = false,
     };
-    
+
     result = ktxTexture2_Create(
         &createInfo,
         KTX_TEXTURE_CREATE_ALLOC_STORAGE,
@@ -411,86 +444,71 @@ int saveCubemapMipsToKtx2(const std::vector<std::vector<float>>& mipData, const 
         std::cerr << "Failed to create KTX2 texture: " << ktxErrorString(result) << std::endl;
         return -1;
     }
-    
-    // Process each mip level
-    for (ktx_uint32_t mipLevel = 0; mipLevel < mipData.size(); ++mipLevel) {
-        int currentFaceSize = baseFaceSize >> mipLevel; // Divide by 2^mipLevel
-        if (currentFaceSize < 1) currentFaceSize = 1;
-        
-        // Convert RGB data to RGBA by adding alpha channel
-        auto rgbaData = std::make_unique<float[]>(4 * currentFaceSize * currentFaceSize);
-        
-        // Process each face
-        for (ktx_uint32_t face = 0; face < 6; ++face) {
-            // Calculate source offset in RGB data (3 channels per pixel)
-            int srcOffset = face * currentFaceSize * currentFaceSize * 3;
-            
-            // Convert RGB to RGBA for this face
-            for (int pixel = 0; pixel < currentFaceSize * currentFaceSize; ++pixel) {
-                int srcIdx = srcOffset + pixel * 3;
-                int dstIdx = pixel * 4;
-                
-                rgbaData[dstIdx + 0] = mipData[mipLevel][srcIdx + 0]; // R
-                rgbaData[dstIdx + 1] = mipData[mipLevel][srcIdx + 1]; // G
-                rgbaData[dstIdx + 2] = mipData[mipLevel][srcIdx + 2]; // B
-                rgbaData[dstIdx + 3] = 1.0f; // A (alpha = 1.0)
-            }
-            
-            ktx_size_t faceDataSize = 4 * sizeof(float) * currentFaceSize * currentFaceSize;
-            
-            result = ktxTexture_SetImageFromMemory(
-                ktxTexture(texture),
-                mipLevel,
-                0, // layer
-                face,
-                reinterpret_cast<ktx_uint8_t*>(rgbaData.get()),
-                faceDataSize
-            );
-            
-            if (result != KTX_SUCCESS) {
-                std::cerr << "Failed to set image data for mip " << mipLevel 
-                          << ", face " << face << ": " << ktxErrorString(result) << std::endl;
-                ktxTexture_Destroy(ktxTexture(texture));
-                return -1;
+
+    for (ktx_uint32_t layer = 0; layer < layers.size(); ++layer) {
+        for (ktx_uint32_t mipLevel = 0; mipLevel < layers[layer].size(); ++mipLevel) {
+            const std::vector<float>& mipData = layers[layer][mipLevel];
+            int faceSize = std::max(baseFaceSize >> mipLevel, 1);
+
+            // RGB -> RGBA
+            auto rgbaData = std::make_unique<float[]>(4 * faceSize * faceSize);
+            for (ktx_uint32_t face = 0; face < 6; ++face) {
+                int srcOffset = face * faceSize * faceSize * 3;
+                for (int pixel = 0; pixel < faceSize * faceSize; ++pixel) {
+                    int srcIdx = srcOffset + pixel * 3;
+                    int dstIdx = pixel * 4;
+                    rgbaData[dstIdx + 0] = mipData[srcIdx + 0];
+                    rgbaData[dstIdx + 1] = mipData[srcIdx + 1];
+                    rgbaData[dstIdx + 2] = mipData[srcIdx + 2];
+                    rgbaData[dstIdx + 3] = 1.0f;
+                }
+
+                ktx_size_t faceDataSize = 4 * sizeof(float) * faceSize * faceSize;
+                result = ktxTexture_SetImageFromMemory(
+                    ktxTexture(texture),
+                    mipLevel,
+                    layer,
+                    face,
+                    reinterpret_cast<ktx_uint8_t*>(rgbaData.get()),
+                    faceDataSize
+                );
+                if (result != KTX_SUCCESS) {
+                    std::cerr << "Failed to set image data for layer " << layer << ", mip " << mipLevel
+                              << ", face " << face << ": " << ktxErrorString(result) << std::endl;
+                    ktxTexture_Destroy(ktxTexture(texture));
+                    return -1;
+                }
             }
         }
     }
-    
+
     result = ktxTexture_WriteToNamedFile(ktxTexture(texture), filename);
     if (result != KTX_SUCCESS) {
         std::cerr << "Failed to write KTX2 file: " << ktxErrorString(result) << std::endl;
         ktxTexture_Destroy(ktxTexture(texture));
         return -1;
     }
-    
+
     ktxTexture_Destroy(ktxTexture(texture));
     return 0;
 }
 
-int prefilterEnvmap(const ImageData& inputImage, const char* outputFileName, int baseFaceSize, int sampleCount) {
-    // Calculate number of mip levels based on face size
-    int numMipLevels = static_cast<int>(std::floor(std::log2(baseFaceSize))) + 1;
-    
-    // Create cubemap data for all mip levels
-    std::vector<std::vector<float>> cubemapMips;
-    cubemapMips.resize(numMipLevels);
+// Original radiance as a cubemap with a box-filtered mip chain.
+// Used for the background and as roughness 0 of specular reflections.
+int saveEnvironmentCubemap(const ImageData& panorama, const char* outputFileName, int faceSize) {
+    auto mips = buildCubemapMipChain(convertEquirectangularToCubemap(panorama, faceSize), faceSize);
+    return saveCubemapsToKtx2({mips}, outputFileName, faceSize, false);
+}
 
-    // Base level contains original map
-    cubemapMips[0] = convertEquirectangularToCubemap(inputImage, baseFaceSize);
-    
-    // mips 1+ contain prefiltered data for specular reflections
-    for (int mip = 1; mip < numMipLevels; ++mip) {
-        int faceSize = baseFaceSize >> mip; // Divide by 2^mip
-        if (faceSize < 1) faceSize = 1;
-        
-        // Calculate roughness for this mip level
-        // Mip 0 = roughness 0 (mirror), higher mips = higher roughness
-        float roughness = static_cast<float>(mip) / static_cast<float>(numMipLevels - 1);
-        
-        // Generate filtered cubemap for this roughness level
-        std::vector<float> filteredCubemap = filterCubemapForRoughness(inputImage, faceSize, roughness, sampleCount);
-        cubemapMips[mip] = std::move(filteredCubemap);
+// Cubemap array: layer i holds the environment prefiltered with GGX for roughness (i + 1) / layerCount.
+// Every layer has its own box-filtered mip chain, so mip levels stay mip levels: the hardware selects them
+// by the pixel footprint and can filter anisotropically, while roughness is selected by the layer index.
+int prefilterSpecularCubemapArray(const ImageData& panorama, const char* outputFileName, int faceSize, int layerCount, int sampleCount) {
+    std::vector<std::vector<std::vector<float>>> layers;
+    for (int layer = 0; layer < layerCount; ++layer) {
+        float roughness = static_cast<float>(layer + 1) / static_cast<float>(layerCount);
+        std::vector<float> filtered = filterCubemapForRoughness(panorama, faceSize, roughness, sampleCount);
+        layers.push_back(buildCubemapMipChain(std::move(filtered), faceSize));
     }
-    
-    return saveCubemapMipsToKtx2(cubemapMips, outputFileName, baseFaceSize);
+    return saveCubemapsToKtx2(layers, outputFileName, faceSize, true);
 }

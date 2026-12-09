@@ -1,3 +1,4 @@
+#include <bit>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -28,11 +29,21 @@ void saveSunDataToFile(ExtractedSunData const& sunData, const char* fileName) {
 }
 
 int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& yaml, const std::string& outDir) {
-    int faceSize = yaml["faceSize"].as_int();
     bool extractSun = yaml.contains("extractSun") ? yaml["extractSun"].as_bool() : false;
     int specularSampleCount = yaml.contains("specularSampleCount") ? yaml["specularSampleCount"].as_int() : 16;
+    int specularLayerCount = yaml.contains("specularLayerCount") ? yaml["specularLayerCount"].as_int() : 8;
+    int specularFaceSize = yaml.contains("specularFaceSize") ? yaml["specularFaceSize"].as_int() : 256;
     const std::filesystem::path inputFileName = assetPath.string().substr(0, assetPath.string().size() - std::string(".asset.yaml").size());
     ImageData imageData = loadImage(inputFileName);
+
+    // An equirectangular panorama has width / 4 pixels per 90 degrees (one cube face) at the equator
+    int faceSize = yaml.contains("faceSize")
+        ? yaml["faceSize"].as_int()
+        : static_cast<int>(std::bit_floor(static_cast<uint32_t>(imageData.width / 4)));
+    if (!std::has_single_bit(static_cast<uint32_t>(faceSize)) || !std::has_single_bit(static_cast<uint32_t>(specularFaceSize))) {
+        std::cout << "Face sizes must be powers of two: faceSize " << faceSize << ", specularFaceSize " << specularFaceSize << std::endl;
+        return -1;
+    }
 
     if (extractSun) {
         float sunSolidAngle = yaml["sunSolidAngle"].as_float();
@@ -46,7 +57,12 @@ int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& ya
     }
 
     std::string outputFileName = std::string(outDir / inputFileName.stem()) + ".ktx2";
-    if (prefilterEnvmap(imageData, outputFileName.c_str(), faceSize, specularSampleCount) != 0) {
+    if (saveEnvironmentCubemap(imageData, outputFileName.c_str(), faceSize) != 0) {
+        return -1;
+    }
+
+    std::string specularFileName = std::string(outDir / inputFileName.stem()) + ".specular.ktx2";
+    if (prefilterSpecularCubemapArray(imageData, specularFileName.c_str(), specularFaceSize, specularLayerCount, specularSampleCount) != 0) {
         return -1;
     }
 
