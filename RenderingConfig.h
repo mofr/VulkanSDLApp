@@ -25,6 +25,10 @@ struct RenderingConfig {
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
     float exposure = 1.0f;
     float reinhardWhitePoint = 1.0f;
+    // Light scattered by the optics around bright sources
+    bool bloomEnabled = true;
+    float bloomScatteredFraction = 0.03f;
+    bool bloomOnly = false;
     DebugView debugView = DebugView::Off;
 };
 
@@ -173,6 +177,12 @@ bool renderingConfigGui(
             changed = true;
             config.debugView = static_cast<RenderingConfig::DebugView>(index);
         }
+    }
+    ImGui::SeparatorText("Bloom");
+    changed |= ImGui::Checkbox("Bloom", &config.bloomEnabled);
+    if (config.bloomEnabled) {
+        changed |= ImGui::SliderFloat("Scattered fraction", &config.bloomScatteredFraction, 0.001f, 0.5f, "%.3f", ImGuiSliderFlags_Logarithmic);
+        changed |= ImGui::Checkbox("Only scattered light", &config.bloomOnly);
     }
     ImGui::SeparatorText("Tonemapping");
     {

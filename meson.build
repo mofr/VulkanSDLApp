@@ -10,6 +10,8 @@ shader_list = [
     'CubemapBackground.fragment.glsl',
     'FullscreenTriangle.vertex.glsl',
     'Tonemap.fragment.glsl',
+    'BloomDownsample.fragment.glsl',
+    'BloomUpsample.fragment.glsl',
 ]
 
 # Empty array to collect compiled shader targets

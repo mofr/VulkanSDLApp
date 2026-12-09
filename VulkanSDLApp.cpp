@@ -659,11 +659,11 @@ int main() {
         .Device = vulkanContext.device,
         .QueueFamily = vulkanContext.graphicsQueueFamilyIndex,
         .Queue = vulkanContext.graphicsQueue,
-        .RenderPass = renderSurface.getRenderPass(),
+        .RenderPass = renderSurface.getPresentRenderPass(),
         .MinImageCount = 3,
         .ImageCount = 3,
         .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
-        .Subpass = 1,
+        .Subpass = 0,
         .DescriptorPoolSize = 2,
     };
     ImGui_ImplVulkan_Init(&init_info);
@@ -727,6 +727,7 @@ int main() {
         );
 
         renderSurface.setTonemappingParameters(config.tonemapOperator, config.exposure, config.reinhardWhitePoint);
+        renderSurface.setBloomParameters(config.bloomEnabled, config.bloomScatteredFraction, config.bloomOnly);
         renderSurface.postprocess(frame, frameLevelResources.descriptorSet(frame.swapchainImageIndex));
 
         ImGui_ImplVulkan_NewFrame();
@@ -779,11 +780,11 @@ int main() {
                 .Device = vulkanContext.device,
                 .QueueFamily = vulkanContext.graphicsQueueFamilyIndex,
                 .Queue = vulkanContext.graphicsQueue,
-                .RenderPass = renderSurface.getRenderPass(),
+                .RenderPass = renderSurface.getPresentRenderPass(),
                 .MinImageCount = 3,
                 .ImageCount = 3,
                 .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
-                .Subpass = 1,
+                .Subpass = 0,
                 .DescriptorPoolSize = 2,
             };
             ImGui_ImplVulkan_Init(&init_info);

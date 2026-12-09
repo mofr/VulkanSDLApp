@@ -13,13 +13,26 @@ public:
         uint32_t subpass,
         VkExtent2D extent,
         VkDescriptorSetLayout frameLevelDescriptorSetLayout,
-        VkImageView inputAttachment
+        VkImageView radianceView,
+        VkImageView bloomView,
+        uint32_t bloomLevelCount
     ):
-        m_device(device)
+        m_device(device),
+        m_bloomLevelCount(bloomLevelCount)
     {
+        VkSamplerCreateInfo samplerInfo {
+            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = VK_FILTER_LINEAR,
+            .minFilter = VK_FILTER_LINEAR,
+            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        };
+        vkCreateSampler(device, &samplerInfo, nullptr, &m_sampler);
         m_descriptorSetLayout = createDescriptorSetLayout(device);
         m_descriptorPool = createDescriptorPool(device);
-        m_descriptorSet = createDescriptorSet(inputAttachment);
+        m_descriptorSet = createDescriptorSet(radianceView, bloomView);
         m_pipelineLayout = createPipelineLayout(device, {frameLevelDescriptorSetLayout, m_descriptorSetLayout});
         m_pipeline = createPipeline(
             device,
@@ -37,6 +50,7 @@ public:
         vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
         vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
         vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
+        vkDestroySampler(m_device, m_sampler, nullptr);
     }
 
     enum class Operator {
@@ -52,13 +66,15 @@ public:
         VkDescriptorSet frameLevelDescriptorSet,
         Operator tonemapOperator,
         float exposure = 1.0f,
-        float reinhardWhitePoint = 1.0f
+        float reinhardWhitePoint = 1.0f,
+        float bloomFraction = 0.0f,
+        bool bloomOnly = false
     ) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
-        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint};
+        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly};
         vkCmdPushConstants(commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants), &pushConstants);
 
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
@@ -69,13 +85,22 @@ private:
         int tonemapOperator;
         float exposure;
         float reinhardWhitePoint;
+        float bloomFraction;
+        int bloomLevelCount;
+        int bloomOnly;
     };
 
     static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device) {
         std::array bindings = {
             VkDescriptorSetLayoutBinding {
                 .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            },
+            VkDescriptorSetLayoutBinding {
+                .binding = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             },
@@ -93,7 +118,7 @@ private:
 
     static VkDescriptorPool createDescriptorPool(VkDevice device) {
         std::array poolSizes = {
-            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, .descriptorCount=1},
+            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=2},
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -107,7 +132,7 @@ private:
         return descriptorPool;
     }
 
-    VkDescriptorSet createDescriptorSet(VkImageView inputAttachment) const {
+    VkDescriptorSet createDescriptorSet(VkImageView radianceView, VkImageView bloomView) const {
         VkDescriptorSetAllocateInfo allocInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool = m_descriptorPool,
@@ -116,8 +141,14 @@ private:
         };
         VkDescriptorSet descriptorSet;
         vkAllocateDescriptorSets(m_device, &allocInfo, &descriptorSet);
-        VkDescriptorImageInfo imageInfo {
-            .imageView = inputAttachment,
+        VkDescriptorImageInfo radianceInfo {
+            .sampler = m_sampler,
+            .imageView = radianceView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        VkDescriptorImageInfo bloomInfo {
+            .sampler = m_sampler,
+            .imageView = bloomView,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         std::array writes = {
@@ -127,8 +158,17 @@ private:
                 .dstBinding = 0,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
-                .pImageInfo = &imageInfo,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &radianceInfo,
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = descriptorSet,
+                .dstBinding = 1,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &bloomInfo,
             },
         };
         vkUpdateDescriptorSets(m_device, writes.size(), writes.data(), 0, nullptr);
@@ -275,6 +315,8 @@ private:
     }
 
     VkDevice m_device;
+    uint32_t m_bloomLevelCount;
+    VkSampler m_sampler;
     VkPipelineLayout m_pipelineLayout;
     VkPipeline m_pipeline;
     VkDescriptorSetLayout m_descriptorSetLayout;

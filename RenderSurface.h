@@ -9,6 +9,7 @@
 #include "Swapchain.h"
 #include "VulkanFunctions.h"
 #include "Tonemapper.h"
+#include "Bloom.h"
 
 /*
 Manages:
@@ -16,7 +17,10 @@ Manages:
 - Command buffers
 - Frames in flight synchronization
 - Render passes and framebuffers
-- Presentation (including tonemapping)
+- Presentation (including bloom and tonemapping)
+
+Frame: the scene pass renders linear radiance (resolving MSAA), bloom reads it at other pixels,
+then the present pass tonemaps it into the swapchain image and draws the UI on top.
 */
 class RenderSurface {
 public:
@@ -114,7 +118,7 @@ public:
         VkRenderPassBeginInfo renderPassBeginInfo{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .renderPass = m_renderPass,
-            .framebuffer = m_framebuffers[swapchainImageIndex],
+            .framebuffer = m_sceneFramebuffer,
             .renderArea = {
                 .offset = { 0, 0 },
                 .extent = m_swapchain->getExtent(),
@@ -127,14 +131,35 @@ public:
         return {commandBuffer, swapchainImageIndex, swapchainImageAvailableSemaphore};
     }
 
+    // Ends the scene pass and begins the present pass, which is open for UI drawing until endFrame
     void postprocess(Frame frame, VkDescriptorSet frameLevelDescriptorSet) {
-        vkCmdNextSubpass(frame.commandBuffer, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdEndRenderPass(frame.commandBuffer);
+
+        if (m_bloomFraction > 0.0f) {
+            m_bloom->render(frame.commandBuffer);
+        }
+
+        VkClearValue clearValue {.color = {}};
+        VkRenderPassBeginInfo renderPassBeginInfo {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .renderPass = m_presentRenderPass,
+            .framebuffer = m_framebuffers[frame.swapchainImageIndex],
+            .renderArea = {
+                .offset = { 0, 0 },
+                .extent = m_swapchain->getExtent(),
+            },
+            .clearValueCount = 1,
+            .pClearValues = &clearValue,
+        };
+        vkCmdBeginRenderPass(frame.commandBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
         m_tonemapper->tonemap(
             frame.commandBuffer,
             frameLevelDescriptorSet,
             m_tonemapOperator,
             m_exposure,
-            m_reinhardWhitePoint
+            m_reinhardWhitePoint,
+            m_bloomFraction,
+            m_bloomOnly
         );
     }
 
@@ -191,7 +216,10 @@ public:
     VkFormat getImageFormat() const { return m_swapchain->getFormat().format; }
     VkFormat getDepthFormat() const { return m_depthFormat; }
     uint32_t getImageCount() const { return m_framesInFlight; }
+    // Scene pass: linear radiance, MSAA
     VkRenderPass getRenderPass() const { return m_renderPass; }
+    // Present pass: swapchain image, single sample, for the UI
+    VkRenderPass getPresentRenderPass() const { return m_presentRenderPass; }
     VkSampleCountFlagBits getMsaaSamples() const { return m_msaaSamples; }
     uint32_t getFramesInFlight() const { return m_framesInFlight; }
     bool isFormatSupported(VkSurfaceFormatKHR surfaceFormat) const {
@@ -221,6 +249,11 @@ public:
         m_tonemapOperator = op;
         m_exposure = exposure;
         m_reinhardWhitePoint = reinhardWhitePoint;
+    }
+
+    void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
+        m_bloomFraction = enabled ? scatteredFraction : 0.0f;
+        m_bloomOnly = bloomOnly;
     }
 
 private:
@@ -263,7 +296,7 @@ private:
             extent.height,
             m_colorImageFormat,
             VK_IMAGE_TILING_OPTIMAL,
-            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
             m_colorImage,
             m_colorImageMemory
@@ -332,6 +365,15 @@ private:
     }
 
     void createRenderPass() {
+        createScenePass();
+        createPresentPass();
+        VkExtent2D extent = m_swapchain->getExtent();
+        m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, extent, m_colorImageFormat, m_colorImageView);
+        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, extent, m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount());
+    }
+
+    // Renders linear radiance into m_colorImage (resolving MSAA), leaves it ready for sampling
+    void createScenePass() {
         std::vector<VkAttachmentDescription> attachments;
 
         uint32_t depthAttachment = attachments.size();
@@ -362,27 +404,13 @@ private:
             }
         );
 
-        uint32_t outputAttachment = attachments.size();
-        attachments.push_back(
-            {
-                .format = m_swapchain->getFormat().format,
-                .samples = VK_SAMPLE_COUNT_1_BIT,
-                .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            }
-        );
-
         uint32_t msaaAttachment = attachments.size();
         if (m_msaaSamples > 1) {
             attachments.push_back({
                 .format = m_colorImageFormat,
                 .samples = m_msaaSamples,
                 .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                 .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                 .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -397,53 +425,102 @@ private:
             .attachment = colorAttachment,
             .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         };
-        VkAttachmentReference postProcessInputRef {
-            .attachment = colorAttachment,
-            .layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        };
-        VkAttachmentReference outputAttachmentRef {
-            .attachment = outputAttachment,
-            .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        };
         VkAttachmentReference msaaAttachmentRef {
             .attachment = msaaAttachment,
             .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         };
-        std::array subpasses = {
-            VkSubpassDescription {
-                .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-                .colorAttachmentCount = 1,
-                .pColorAttachments = m_msaaSamples > 1 ? &msaaAttachmentRef : &colorAttachmentRef,
-                .pResolveAttachments = m_msaaSamples > 1 ? &colorAttachmentRef : nullptr,
-                .pDepthStencilAttachment = &depthAttachmentRef,
-            },
-            VkSubpassDescription {
-                .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-                .inputAttachmentCount = 1,
-                .pInputAttachments = &postProcessInputRef,
-                .colorAttachmentCount = 1,
-                .pColorAttachments = &outputAttachmentRef,
-            },
+        VkSubpassDescription subpass {
+            .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = m_msaaSamples > 1 ? &msaaAttachmentRef : &colorAttachmentRef,
+            .pResolveAttachments = m_msaaSamples > 1 ? &colorAttachmentRef : nullptr,
+            .pDepthStencilAttachment = &depthAttachmentRef,
         };
         std::array dependencies = {
+            // The previous frame reads the radiance in fragment shaders (bloom, tonemapping) and uses the depth buffer
             VkSubpassDependency {
                 .srcSubpass = VK_SUBPASS_EXTERNAL,
                 .dstSubpass = 0,
-                .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
-                .srcAccessMask = 0,
-                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
             },
+            // Bloom and tonemapping read the radiance
             VkSubpassDependency {
                 .srcSubpass = 0,
-                .dstSubpass = 1,
+                .dstSubpass = VK_SUBPASS_EXTERNAL,
                 .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                 .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                .dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            },
+        };
+        VkRenderPassCreateInfo renderPassCreateInfo {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+            .attachmentCount = static_cast<uint32_t>(attachments.size()),
+            .pAttachments = attachments.data(),
+            .subpassCount = 1,
+            .pSubpasses = &subpass,
+            .dependencyCount = dependencies.size(),
+            .pDependencies = dependencies.data(),
+        };
+        if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_renderPass) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create scene render pass!");
+        }
+
+        std::vector<VkImageView> framebufferAttachments = {m_depthImageView, m_colorImageView};
+        if (m_msaaSamples > 1) {
+            framebufferAttachments.push_back(m_multisampledColorImageView);
+        }
+        VkExtent2D extent = m_swapchain->getExtent();
+        VkFramebufferCreateInfo framebufferInfo {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .renderPass = m_renderPass,
+            .attachmentCount = static_cast<uint32_t>(framebufferAttachments.size()),
+            .pAttachments = framebufferAttachments.data(),
+            .width = extent.width,
+            .height = extent.height,
+            .layers = 1,
+        };
+        if (vkCreateFramebuffer(m_device, &framebufferInfo, nullptr, &m_sceneFramebuffer) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create scene framebuffer!");
+        }
+    }
+
+    // Tonemapping and UI into the swapchain image
+    void createPresentPass() {
+        VkAttachmentDescription outputAttachment {
+            .format = m_swapchain->getFormat().format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+        };
+        VkAttachmentReference outputAttachmentRef {
+            .attachment = 0,
+            .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        };
+        VkSubpassDescription subpass {
+            .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = &outputAttachmentRef,
+        };
+        std::array dependencies = {
+            // The swapchain image is acquired at the color attachment output stage
+            VkSubpassDependency {
+                .srcSubpass = VK_SUBPASS_EXTERNAL,
+                .dstSubpass = 0,
+                .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             },
             VkSubpassDependency {
-                .srcSubpass = 1,
+                .srcSubpass = 0,
                 .dstSubpass = VK_SUBPASS_EXTERNAL,
                 .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 .dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
@@ -453,33 +530,25 @@ private:
         };
         VkRenderPassCreateInfo renderPassCreateInfo {
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-            .attachmentCount = static_cast<uint32_t>(attachments.size()),
-            .pAttachments = attachments.data(),
-            .subpassCount = static_cast<uint32_t>(subpasses.size()),
-            .pSubpasses = subpasses.data(),
+            .attachmentCount = 1,
+            .pAttachments = &outputAttachment,
+            .subpassCount = 1,
+            .pSubpasses = &subpass,
             .dependencyCount = dependencies.size(),
             .pDependencies = dependencies.data(),
         };
-        if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_renderPass) != VK_SUCCESS) {
-            throw std::runtime_error("Failed to create render pass!");
+        if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_presentRenderPass) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create present render pass!");
         }
 
         VkExtent2D extent = m_swapchain->getExtent();
-        std::vector<VkImageView> framebufferAttachments;
         for (size_t i = 0; i < m_framebuffers.size(); i++) {
-            framebufferAttachments = {
-                m_depthImageView,
-                m_colorImageView,
-                m_swapchain->getImageView(i),
-            };
-            if (m_msaaSamples > 1) {
-                framebufferAttachments.push_back(m_multisampledColorImageView);
-            }
+            VkImageView attachment = m_swapchain->getImageView(i);
             VkFramebufferCreateInfo framebufferInfo {
                 .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-                .renderPass = m_renderPass,
-                .attachmentCount = static_cast<uint32_t>(framebufferAttachments.size()),
-                .pAttachments = framebufferAttachments.data(),
+                .renderPass = m_presentRenderPass,
+                .attachmentCount = 1,
+                .pAttachments = &attachment,
                 .width = extent.width,
                 .height = extent.height,
                 .layers = 1,
@@ -488,8 +557,6 @@ private:
                 throw std::runtime_error("Failed to create framebuffer!");
             }
         }
-
-        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_renderPass, 1, extent, m_frameLevelDescriptorSetLayout, m_colorImageView);
     }
 
     void recreateSwapchain() {
@@ -497,12 +564,16 @@ private:
         for (size_t i = 0; i < m_framebuffers.size(); i++) {
             vkDestroyFramebuffer(m_device, m_framebuffers[i], nullptr);
         }
+        vkDestroyFramebuffer(m_device, m_sceneFramebuffer, nullptr);
+        m_tonemapper.reset();
+        m_bloom.reset();
         destroyImages();
         VkExtent2D extent = getWindowExtent();
         m_swapchain = std::make_unique<Swapchain>(m_physicalDevice, m_device, m_surface, extent, m_framesInFlight, m_vsyncEnabled, m_preferredSurfaceFormats, std::move(m_swapchain));
         createImages(extent);
 
         vkDestroyRenderPass(m_device, m_renderPass, nullptr);
+        vkDestroyRenderPass(m_device, m_presentRenderPass, nullptr);
         createRenderPass();
     }
 
@@ -556,7 +627,9 @@ private:
     std::vector<VkSurfaceFormatKHR> m_preferredSurfaceFormats;
     VkQueue m_graphicsQueue;
     VkQueue m_presentQueue;
-    VkRenderPass m_renderPass;
+    VkRenderPass m_renderPass; // scene
+    VkFramebuffer m_sceneFramebuffer;
+    VkRenderPass m_presentRenderPass;
     VkCommandPool m_commandPool;
     bool m_vsyncEnabled;
     std::unique_ptr<Swapchain> m_swapchain;
@@ -567,6 +640,11 @@ private:
     Tonemapper::Operator m_tonemapOperator = Tonemapper::Operator::NoTonemapping;
     float m_exposure = 1.0f;
     float m_reinhardWhitePoint = 1.0f;
+
+    // Bloom
+    std::unique_ptr<Bloom> m_bloom;
+    float m_bloomFraction = 0.0f;
+    bool m_bloomOnly = false;
 
     // Image before tonemapping
     VkImage m_colorImage;
@@ -589,7 +667,7 @@ private:
     // Framebuffers
     uint32_t m_framesInFlight;
     uint32_t m_currentFrame = 0;
-    std::vector<VkFramebuffer> m_framebuffers;
+    std::vector<VkFramebuffer> m_framebuffers; // present pass, per swapchain image
     std::vector<VkSemaphore> m_renderFinishedSemaphores;
     std::vector<VkFence> m_renderFences;
     std::vector<VkCommandBuffer> m_commandBuffers;

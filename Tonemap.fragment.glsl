@@ -1,12 +1,16 @@
 #version 450
 
-layout(input_attachment_index = 0, set = 1, binding = 0) uniform subpassInput inputRadianceAttachment;
+layout(set = 1, binding = 0) uniform sampler2D radianceTexture;
+layout(set = 1, binding = 1) uniform sampler2D bloomTexture; // sum of bloomLevelCount blurs, half resolution
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants {
     int tonemapOperator; // 0 = No tone mapping, 1 = Reinhard, 2 = Uncharted2, 3 = ACES, 4 = Hejl
     float exposure;
     float reinhardWhitePoint;
+    float bloomFraction; // fraction of light scattered by the optics
+    int bloomLevelCount;
+    int bloomOnly; // debug: show only the scattered light
 } pc;
 
 vec3 TonemapReinhard(vec3 color, float whitePoint)
@@ -52,7 +56,13 @@ vec3 TonemapHejl(vec3 color)
 }
 
 void main() {
-    vec3 radiance = subpassLoad(inputRadianceAttachment).rgb;
+    vec3 radiance = texelFetch(radianceTexture, ivec2(gl_FragCoord.xy), 0).rgb;
+    if (pc.bloomFraction > 0.0) {
+        // Scattering redistributes light: energy is preserved
+        vec2 uv = gl_FragCoord.xy / vec2(textureSize(radianceTexture, 0));
+        vec3 scattered = texture(bloomTexture, uv).rgb / float(pc.bloomLevelCount);
+        radiance = pc.bloomOnly != 0 ? pc.bloomFraction * scattered : mix(radiance, scattered, pc.bloomFraction);
+    }
     radiance *= pc.exposure;
 
     vec3 toneMapped;
