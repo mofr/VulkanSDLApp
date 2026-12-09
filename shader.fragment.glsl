@@ -201,21 +201,9 @@ void main() {
         vec2 offset = fract(gl_FragCoord.xy) - 0.5;
         result = vec3(dot(offset, offset) * 4.0);
     } else if (debugView == 2) {
-        // Normals facing away from the camera:
-        // yellow - the triangle plane itself faces away (rasterized anyway, e.g. an almost edge-on triangle),
-        // magenta - the triangle faces the camera, but the interpolated normal doesn't.
-        // The triangle plane normal is recomputed from screen-space derivatives of the position
-        // and oriented outwards along the interpolated normal.
-        vec3 geometricNormal = normalize(cross(dFdx(fragPosition), dFdy(fragPosition)));
-        geometricNormal *= sign(dot(geometricNormal, N));
+        // Interpolated normals facing away from the camera are magenta
         float cosNV = dot(N, V);
-        if (dot(geometricNormal, V) < 0.0) {
-            result = vec3(1.0, 1.0, 0.0);
-        } else if (cosNV < 0.0) {
-            result = vec3(1.0, 0.0, 1.0);
-        } else {
-            result = vec3(0.1 + 0.4 * cosNV);
-        }
+        result = cosNV < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.1 + 0.4 * cosNV);
     } else if (debugView == 3) {
         // Where inputs are interpolated: stripes finer than a pixel computed from an interpolated input.
         // Interpolated once per pixel (MSAA) they alias into moire, interpolated per sample (SSAA) they average towards gray.
