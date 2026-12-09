@@ -159,7 +159,8 @@ public:
             m_exposure,
             m_reinhardWhitePoint,
             m_bloomFraction,
-            m_bloomOnly
+            m_bloomOnly,
+            outputHeadroom()
         );
     }
 
@@ -245,10 +246,12 @@ public:
         recreateSwapchain();
     }
 
-    void setTonemappingParameters(Tonemapper::Operator op, float exposure, float reinhardWhitePoint = 1.0f) {
+    // displayHeadroom: brightest value the display can show relative to SDR white
+    void setTonemappingParameters(Tonemapper::Operator op, float exposure, float reinhardWhitePoint, float displayHeadroom) {
         m_tonemapOperator = op;
         m_exposure = exposure;
         m_reinhardWhitePoint = reinhardWhitePoint;
+        m_displayHeadroom = displayHeadroom;
     }
 
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
@@ -640,6 +643,14 @@ private:
     Tonemapper::Operator m_tonemapOperator = Tonemapper::Operator::NoTonemapping;
     float m_exposure = 1.0f;
     float m_reinhardWhitePoint = 1.0f;
+    float m_displayHeadroom = 1.0f;
+
+    // Only a floating point swapchain image holds values above SDR white
+    float outputHeadroom() const {
+        VkFormat format = m_swapchain->getFormat().format;
+        bool floatingPoint = format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT;
+        return floatingPoint ? m_displayHeadroom : 1.0f;
+    }
 
     // Bloom
     std::unique_ptr<Bloom> m_bloom;

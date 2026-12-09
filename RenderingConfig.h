@@ -25,6 +25,8 @@ struct RenderingConfig {
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
     float exposure = 1.0f;
     float reinhardWhitePoint = 1.0f;
+    // Use the HDR headroom of the display, or tonemap into SDR range
+    bool hdrOutput = true;
     // Light scattered by the optics around bright sources
     bool bloomEnabled = true;
     float bloomScatteredFraction = 0.03f;
@@ -38,6 +40,8 @@ struct RenderingConfigOptions {
     std::span<const char*> environments;
     std::span<VkSurfaceFormatKHR> surfaceFormats;
     std::span<const char*> surfaceFormatLabels;
+    // Brightest value the display can show relative to SDR white, changes with the brightness of the display
+    float displayHeadroom = 1.0f;
 };
 
 bool operator == (VkSurfaceFormatKHR f1, VkSurfaceFormatKHR f2) {
@@ -202,6 +206,9 @@ bool renderingConfigGui(
             }
             ImGui::EndCombo();
         }
+        changed |= ImGui::Checkbox("HDR output", &config.hdrOutput);
+        ImGui::SameLine();
+        ImGui::TextDisabled("display headroom %.2f", options.displayHeadroom);
         changed |= ImGui::DragFloat("Exposure", &config.exposure, 0.01f, 0.001f);
         if (config.tonemapOperator == Tonemapper::Operator::Reinhard) {
             changed |= ImGui::DragFloat("White Point", &config.reinhardWhitePoint, 0.01f, 0.001f);

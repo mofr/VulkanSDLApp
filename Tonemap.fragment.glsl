@@ -11,6 +11,7 @@ layout(push_constant) uniform PushConstants {
     float bloomFraction; // fraction of light scattered by the optics
     int bloomLevelCount;
     int bloomOnly; // debug: show only the scattered light
+    float displayHeadroom; // brightest displayable value relative to SDR white, 1 for SDR output
 } pc;
 
 vec3 TonemapReinhard(vec3 color, float whitePoint)
@@ -65,24 +66,29 @@ void main() {
     }
     radiance *= pc.exposure;
 
+    // The operators are SDR curves T mapping [0, inf) into [0, 1]. For an HDR display with headroom H they are stretched
+    // along both axes: H * T(x / H) reaches H instead of 1, and keeps the slope near black, so curves without a toe
+    // (Reinhard) leave the mid-tones almost as they are when H is large.
+    float H = pc.displayHeadroom;
+    vec3 x = radiance / H;
     vec3 toneMapped;
 
     switch (pc.tonemapOperator) {
         case 1:
-            toneMapped = TonemapReinhard(radiance, pc.reinhardWhitePoint);
+            toneMapped = H * TonemapReinhard(x, pc.reinhardWhitePoint);
             break;
         case 2:
-            toneMapped = TonemapFilmicUncharted2(radiance);
+            toneMapped = H * TonemapFilmicUncharted2(x);
             break;
         case 3:
-            toneMapped = TonemapACES(radiance);
+            toneMapped = H * TonemapACES(x);
             break;
         case 4:
-            toneMapped = TonemapHejl(radiance);
+            toneMapped = H * TonemapHejl(x);
             break;
         case 0:
         default:
-            toneMapped = radiance; // No tone mapping
+            toneMapped = min(radiance, vec3(H)); // No tone mapping: the display clips at its headroom
     }
 
     outColor = vec4(toneMapped, 1.0);

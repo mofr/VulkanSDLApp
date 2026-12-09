@@ -68,13 +68,14 @@ public:
         float exposure = 1.0f,
         float reinhardWhitePoint = 1.0f,
         float bloomFraction = 0.0f,
-        bool bloomOnly = false
+        bool bloomOnly = false,
+        float displayHeadroom = 1.0f
     ) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
-        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly};
+        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom};
         vkCmdPushConstants(commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants), &pushConstants);
 
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
@@ -88,6 +89,7 @@ private:
         float bloomFraction;
         int bloomLevelCount;
         int bloomOnly;
+        float displayHeadroom;
     };
 
     static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device) {
