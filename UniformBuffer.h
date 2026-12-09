@@ -93,7 +93,7 @@ public:
         return {.buffer = m_buffer, .range = size()};
     };
     VkDescriptorBufferInfo descriptorBufferInfo(uint32_t elementIndex) const {
-        return {.buffer = m_buffer, .range = sizeof(T), .offset = elementIndex * sizeof(T)};
+        return {.buffer = m_buffer, .offset = elementIndex * sizeof(T), .range = sizeof(T)};
     };
     std::span<T> data() {return {m_mappedData, m_count};}
 

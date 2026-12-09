@@ -103,14 +103,14 @@ public:
         VkDescriptorSet materialDescriptorSet = createMaterialDescriptorSet();
         {
             VkDescriptorImageInfo baseColorImageInfo {
-                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                .imageView = baseColorImageView,
                 .sampler = baseColorSampler,
+                .imageView = baseColorImageView,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
             VkDescriptorImageInfo roughnessImageInfo {
-                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                .imageView = roughnessImageView,
                 .sampler = roughnessSampler,
+                .imageView = roughnessImageView,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
             VkDescriptorBufferInfo materialPropsBufferInfo = propsBuffer->descriptorBufferInfo();
             std::array writes = {
@@ -119,8 +119,8 @@ public:
                     .dstSet = materialDescriptorSet,
                     .dstBinding = 0,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .pImageInfo = &baseColorImageInfo,
                 },
                 VkWriteDescriptorSet{
@@ -128,8 +128,8 @@ public:
                     .dstSet = materialDescriptorSet,
                     .dstBinding = 1,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .pImageInfo = &roughnessImageInfo,
                 },
                 VkWriteDescriptorSet{
@@ -137,8 +137,8 @@ public:
                     .dstSet = materialDescriptorSet,
                     .dstBinding = 2,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .pBufferInfo = &materialPropsBufferInfo,
                 },
             };
@@ -185,8 +185,8 @@ private:
                 .dstSet = descriptorSets[i],
                 .dstBinding = 0,
                 .dstArrayElement = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                 .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                 .pBufferInfo = bufferInfos.data() + i,
             };
         };
@@ -216,22 +216,22 @@ private:
         std::array bindings = {
             VkDescriptorSetLayoutBinding {
                 .binding = 0,
-                .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImmutableSamplers = nullptr,
+                .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
             },
             VkDescriptorSetLayoutBinding {
                 .binding = 1,
-                .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImmutableSamplers = nullptr,
+                .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
             },
             VkDescriptorSetLayoutBinding {
                 .binding = 2,
-                .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             },
         };
@@ -299,26 +299,26 @@ private:
 
         std::array attributeDescriptions = {
             VkVertexInputAttributeDescription{
-                .binding = 0,
                 .location = 0,
+                .binding = 0,
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, pos),
             },
             VkVertexInputAttributeDescription{
-                .binding = 0,
                 .location = 1,
+                .binding = 0,
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, normal),
             },
             VkVertexInputAttributeDescription{
-                .binding = 0,
                 .location = 2,
+                .binding = 0,
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
                 .offset = offsetof(Vertex, color),
             },
             VkVertexInputAttributeDescription{
-                .binding = 0,
                 .location = 3,
+                .binding = 0,
                 .format = VK_FORMAT_R32G32_SFLOAT,
                 .offset = offsetof(Vertex, uv),
             },

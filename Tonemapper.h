@@ -97,9 +97,9 @@ private:
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = 1,
             .poolSizeCount = poolSizes.size(),
             .pPoolSizes = poolSizes.data(),
-            .maxSets = 1,
         };
         
         VkDescriptorPool descriptorPool;
@@ -126,8 +126,8 @@ private:
                 .dstSet = descriptorSet,
                 .dstBinding = 0,
                 .dstArrayElement = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
                 .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
                 .pImageInfo = &imageInfo,
             },
         };
@@ -219,14 +219,14 @@ private:
             .depthClampEnable = VK_FALSE,
             .rasterizerDiscardEnable = VK_FALSE,
             .polygonMode = VK_POLYGON_MODE_FILL,
-            .lineWidth = 1.0f,
             .cullMode = VK_CULL_MODE_NONE,
+            .lineWidth = 1.0f,
         };
 
         VkPipelineMultisampleStateCreateInfo multisampling {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .sampleShadingEnable = VK_FALSE,
             .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+            .sampleShadingEnable = VK_FALSE,
         };
 
         VkPipelineColorBlendAttachmentState colorBlendAttachment {
@@ -255,8 +255,8 @@ private:
             .pViewportState = &viewportState,
             .pRasterizationState = &rasterizer,
             .pMultisampleState = &multisampling,
-            .pColorBlendState = &colorBlending,
             .pDepthStencilState = &depthStencil,
+            .pColorBlendState = &colorBlending,
             .layout = pipelineLayout,
             .renderPass = renderPass,
             .subpass = subpass,

@@ -176,9 +176,9 @@ public:
 
     void setEnvironment(int frameIndex, Environment const& env, VkSampler sampler) {
         VkDescriptorImageInfo envInfo {
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .imageView = env.backgroundImageView,
             .sampler = sampler,
+            .imageView = env.backgroundImageView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         std::array writes = {
             VkWriteDescriptorSet{
@@ -186,8 +186,8 @@ public:
                 .dstSet = m_descriptorSets[frameIndex],
                 .dstBinding = 2,
                 .dstArrayElement = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .pImageInfo = &envInfo,
             },
         };
@@ -280,9 +280,9 @@ private:
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = framesInFlight,
             .poolSizeCount = poolSizes.size(),
             .pPoolSizes = poolSizes.data(),
-            .maxSets = framesInFlight,
         };
 
         VkDescriptorPool descriptorPool;
@@ -296,9 +296,9 @@ private:
         VkSampler dfgLutSampler
     ) {
         VkDescriptorImageInfo dfgLutInfo {
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .imageView = dfgLut,
             .sampler = dfgLutSampler,
+            .imageView = dfgLut,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
 
         std::vector<VkDescriptorSetLayout> layouts(framesInFlight, m_descriptorSetLayout);
@@ -321,8 +321,8 @@ private:
                     .dstSet = descriptorSets[i],
                     .dstBinding = 0,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .pBufferInfo = &viewProjectionBufferInfo,
                 },
                 VkWriteDescriptorSet{
@@ -330,8 +330,8 @@ private:
                     .dstSet = descriptorSets[i],
                     .dstBinding = 1,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .pBufferInfo = &lightBlockBufferInfo,
                 },
                 VkWriteDescriptorSet{
@@ -339,8 +339,8 @@ private:
                     .dstSet = descriptorSets[i],
                     .dstBinding = 3,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .pBufferInfo = &diffuseHarmonicsBufferInfo,
                 },
                 VkWriteDescriptorSet{
@@ -348,8 +348,8 @@ private:
                     .dstSet = descriptorSets[i],
                     .dstBinding = 4,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
                     .pBufferInfo = &sunBufferInfo,
                 },
                 VkWriteDescriptorSet{
@@ -357,8 +357,8 @@ private:
                     .dstSet = descriptorSets[i],
                     .dstBinding = 5,
                     .dstArrayElement = 0,
-                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                     .pImageInfo = &dfgLutInfo,
                 },
             };
@@ -445,16 +445,16 @@ int main() {
         .instance = vulkanContext.instance,
         .physicalDevice = vulkanContext.physicalDevice,
         .device = vulkanContext.device,
-        .window = window,
         .preferredSurfaceFormats = preferredSurfaceFormats,
+        .renderInFormat = VK_FORMAT_R16G16B16A16_SFLOAT,
         .graphicsQueue = vulkanContext.graphicsQueue,
         .presentQueue = vulkanContext.graphicsQueue,
         .graphicsQueueFamilyIndex = vulkanContext.graphicsQueueFamilyIndex,
+        .window = window,
         .framesInFlight = framesInFlight,
         .vsyncEnabled = config.vsyncEnabled,
         .msaaSamples = config.msaaSamples,
         .frameLevelDescriptorSetLayout = frameLevelResources.descriptorSetLayout(),
-        .renderInFormat = VK_FORMAT_R16G16B16A16_SFLOAT,
     });
     config.surfaceFormat = renderSurface.getFormat();
 
@@ -473,7 +473,7 @@ int main() {
             {{0.5f, 0.5f, 1.0f}},
         },
         {
-            textureLoader.loadCubemap(
+            .backgroundImageView = textureLoader.loadCubemap(
                 vulkanContext.physicalDevice,
                 vulkanContext.device,
                 vulkanContext.commandPool,
@@ -626,12 +626,12 @@ int main() {
         .Device = vulkanContext.device,
         .QueueFamily = vulkanContext.graphicsQueueFamilyIndex,
         .Queue = vulkanContext.graphicsQueue,
-        .DescriptorPoolSize = 2,
         .RenderPass = renderSurface.getRenderPass(),
-        .Subpass = 1,
         .MinImageCount = 3,
         .ImageCount = 3,
         .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
+        .Subpass = 1,
+        .DescriptorPoolSize = 2,
     };
     ImGui_ImplVulkan_Init(&init_info);
 
@@ -745,12 +745,12 @@ int main() {
                 .Device = vulkanContext.device,
                 .QueueFamily = vulkanContext.graphicsQueueFamilyIndex,
                 .Queue = vulkanContext.graphicsQueue,
-                .DescriptorPoolSize = 2,
                 .RenderPass = renderSurface.getRenderPass(),
-                .Subpass = 1,
                 .MinImageCount = 3,
                 .ImageCount = 3,
                 .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
+                .Subpass = 1,
+                .DescriptorPoolSize = 2,
             };
             ImGui_ImplVulkan_Init(&init_info);
         }

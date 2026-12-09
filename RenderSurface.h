@@ -115,8 +115,10 @@ public:
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .renderPass = m_renderPass,
             .framebuffer = m_framebuffers[swapchainImageIndex],
-            .renderArea.offset = { 0, 0 },
-            .renderArea.extent = m_swapchain->getExtent(),
+            .renderArea = {
+                .offset = { 0, 0 },
+                .extent = m_swapchain->getExtent(),
+            },
             .clearValueCount = clearValues.size(),
             .pClearValues = clearValues.data(),
         };
@@ -242,11 +244,13 @@ private:
             .image = m_depthImage,
             .viewType = VK_IMAGE_VIEW_TYPE_2D,
             .format = m_depthFormat,
-            .subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
-            .subresourceRange.baseMipLevel = 0,
-            .subresourceRange.levelCount = 1,
-            .subresourceRange.baseArrayLayer = 0,
-            .subresourceRange.layerCount = 1,
+            .subresourceRange = {
+                .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
         };
         if (vkCreateImageView(m_device, &createDepthImageViewInfo, nullptr, &m_depthImageView) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create depth image view!");
@@ -269,11 +273,13 @@ private:
             .image = m_colorImage,
             .viewType = VK_IMAGE_VIEW_TYPE_2D,
             .format = m_colorImageFormat,
-            .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-            .subresourceRange.baseMipLevel = 0,
-            .subresourceRange.levelCount = 1,
-            .subresourceRange.baseArrayLayer = 0,
-            .subresourceRange.layerCount = 1,
+            .subresourceRange = {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
         };
         if (vkCreateImageView(m_device, &createColorImageViewInfo, nullptr, &m_colorImageView) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create color image view!");
@@ -298,11 +304,13 @@ private:
                 .image = m_multisampledColorImage,
                 .viewType = VK_IMAGE_VIEW_TYPE_2D,
                 .format = m_colorImageFormat,
-                .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .subresourceRange.baseMipLevel = 0,
-                .subresourceRange.levelCount = 1,
-                .subresourceRange.baseArrayLayer = 0,
-                .subresourceRange.layerCount = 1,
+                .subresourceRange = {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
             };
             if (vkCreateImageView(m_device, &createMultisampledColorImageViewInfo, nullptr, &m_multisampledColorImageView) != VK_SUCCESS) {
                 throw std::runtime_error("Failed to create color image view!");
@@ -501,8 +509,8 @@ private:
     void createCommandBuffers(uint32_t graphicsQueueFamilyIndex) {
         VkCommandPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .queueFamilyIndex = graphicsQueueFamilyIndex,
             .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            .queueFamilyIndex = graphicsQueueFamilyIndex,
         };
         if (vkCreateCommandPool(m_device, &poolInfo, nullptr, &m_commandPool) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create command pool!");

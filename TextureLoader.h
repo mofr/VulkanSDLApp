@@ -71,11 +71,13 @@ public:
             .image = texture.image,
             .viewType = texture.viewType,
             .format = texture.imageFormat,
-            .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-            .subresourceRange.baseMipLevel = 0,
-            .subresourceRange.levelCount = texture.levelCount,
-            .subresourceRange.baseArrayLayer = 0,
-            .subresourceRange.layerCount = texture.layerCount,
+            .subresourceRange = {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = texture.levelCount,
+                .baseArrayLayer = 0,
+                .layerCount = texture.layerCount,
+            },
         };
         VkImageView imageView;
         if (vkCreateImageView(m_deviceInfo.device, &viewInfo, nullptr, &imageView) != VK_SUCCESS) {
@@ -151,10 +153,12 @@ public:
         for (size_t i = 0; i < regions.size(); ++i) {
             regions[i] = VkBufferImageCopy{
                 .bufferOffset = offsets[i],
-                .imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .imageSubresource.mipLevel = 0,
-                .imageSubresource.baseArrayLayer = static_cast<uint32_t>(i),
-                .imageSubresource.layerCount = 1,
+                .imageSubresource = {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = 0,
+                    .baseArrayLayer = static_cast<uint32_t>(i),
+                    .layerCount = 1,
+                },
                 .imageOffset = {0, 0, 0},
                 .imageExtent = {width, height, 1},
             };

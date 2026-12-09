@@ -302,8 +302,8 @@ glm::vec3 importanceSampleGGX(const ImageData& equirectangularImage, const glm::
     
     for (int i = 0; i < sampleCount; ++i) {
         // TODO: use a proper random number generator
-        float xi1 = static_cast<float>(rand()) / RAND_MAX;
-        float xi2 = static_cast<float>(rand()) / RAND_MAX;
+        float xi1 = static_cast<float>(rand()) / static_cast<float>(RAND_MAX);
+        float xi2 = static_cast<float>(rand()) / static_cast<float>(RAND_MAX);
         
         // Importance sample GGX distribution
         float phi = 2.0f * M_PI * xi1;
