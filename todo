@@ -2,10 +2,14 @@ Rendering
 - (IN PROGRESS) Reduce specular aliasing
  - Rare interpolated normals facing away from the camera on the stool silhouette (Debug view: Backfacing normals):
    smooth normals don't match the geometry; bend the shading normal towards the viewer if they become noticeable
- - Geometric specular antialiasing: widen roughness by screen-space normal variance
- - Envmap prefiltering: filtered importance sampling and a low-discrepancy sequence (fireflies from bright lamps)
- - Revisit HDR-aware MSAA resolve (branch karis-resolve) after bloom
-- Envmap prefiltering takes ~80s: move it to GPU or cache the results
+ In order:
+ - Envmap prefiltering: filtered importance sampling and a low-discrepancy sequence
+   (faint sand-like noise from bright lamps; mostly to need far fewer samples, it takes ~80s now)
+ - Bloom
+ - Revisit HDR-aware MSAA resolve (branch karis-resolve)
+ - Geometric specular antialiasing (branch specular-aa), postponed: with the very bright sun on smooth spheres
+   the widened GGX lobe inflates the whole tail (it scales with alpha^2), so the highlight grows instead of being filtered.
+   Revisit after bloom and with normal mapping
 - Supersampling, https://developer.download.nvidia.com/SDK/10.5/opengl/src/FroggyAA/doc/FroggyAA.pdf
 - Implement normal mapping
 - Animate lights (position and color/intensity)
