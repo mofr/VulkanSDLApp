@@ -60,6 +60,15 @@ compiled_shaders += custom_target(
     build_by_default : true,
 )
 
+# Tonemapping with MSAA: resolves the samples after tonemapping
+compiled_shaders += custom_target(
+    'Tonemap.fragment.multisampled',
+    input : 'Tonemap.fragment.glsl',
+    output : 'Tonemap.fragment.multisampled.spv',
+    command : ['glslc', '-fshader-stage=fragment', '-DMULTISAMPLED', '@INPUT@', '-o', '@OUTPUT@'],
+    build_by_default : true,
+)
+
 shaders_dep = declare_dependency(sources: compiled_shaders)
 
 ProcessAssets  = executable(

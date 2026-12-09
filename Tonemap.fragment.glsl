@@ -2,6 +2,9 @@
 
 layout(set = 1, binding = 0) uniform sampler2D radianceTexture;
 layout(set = 1, binding = 1) uniform sampler2D bloomTexture; // sum of bloomLevelCount blurs, half resolution
+#ifdef MULTISAMPLED
+layout(set = 1, binding = 2) uniform sampler2DMS radianceSamples; // MSAA samples of the radiance
+#endif
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants {
@@ -12,6 +15,7 @@ layout(push_constant) uniform PushConstants {
     int bloomLevelCount;
     int bloomOnly; // debug: show only the scattered light
     float displayHeadroom; // brightest displayable value relative to SDR white, 1 for SDR output
+    int resolveAfterTonemapping; // MULTISAMPLED only
 } pc;
 
 vec3 TonemapReinhard(vec3 color, float whitePoint)
@@ -60,12 +64,10 @@ vec3 TonemapHejl(vec3 color)
     return pow(gammaEncoded, vec3(2.2));
 }
 
-void main() {
-    vec3 radiance = texelFetch(radianceTexture, ivec2(gl_FragCoord.xy), 0).rgb;
+// Radiance as the display shows it: scattered light added, exposed, tonemapped into the headroom of the display
+vec3 displayValue(vec3 radiance, vec3 scattered) {
     if (pc.bloomFraction > 0.0) {
         // Scattering redistributes light: energy is preserved
-        vec2 uv = gl_FragCoord.xy / vec2(textureSize(radianceTexture, 0));
-        vec3 scattered = texture(bloomTexture, uv).rgb / float(pc.bloomLevelCount);
         radiance = pc.bloomOnly != 0 ? pc.bloomFraction * scattered : mix(radiance, scattered, pc.bloomFraction);
     }
     radiance *= pc.exposure;
@@ -75,25 +77,36 @@ void main() {
     // (Reinhard) leave the mid-tones almost as they are when H is large.
     float H = pc.displayHeadroom;
     vec3 x = radiance / H;
-    vec3 toneMapped;
-
     switch (pc.tonemapOperator) {
-        case 1:
-            toneMapped = H * TonemapReinhard(x, pc.reinhardWhitePoint);
-            break;
-        case 2:
-            toneMapped = H * TonemapFilmicUncharted2(x);
-            break;
-        case 3:
-            toneMapped = H * TonemapACES(x);
-            break;
-        case 4:
-            toneMapped = H * TonemapHejl(x);
-            break;
-        case 0:
-        default:
-            toneMapped = min(radiance, vec3(H)); // No tone mapping: the display clips at its headroom
+        case 1: return H * TonemapReinhard(x, pc.reinhardWhitePoint);
+        case 2: return H * TonemapFilmicUncharted2(x);
+        case 3: return H * TonemapACES(x);
+        case 4: return H * TonemapHejl(x);
+        default: return min(radiance, vec3(H)); // No tone mapping: the display clips at its headroom
     }
+}
 
-    outColor = vec4(toneMapped, 1.0);
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec3 scattered = vec3(0.0);
+    if (pc.bloomFraction > 0.0) {
+        vec2 uv = gl_FragCoord.xy / vec2(textureSize(radianceTexture, 0));
+        scattered = texture(bloomTexture, uv).rgb / float(pc.bloomLevelCount);
+    }
+#ifdef MULTISAMPLED
+    // Antialiasing averages what the display shows over the pixel, so the samples are resolved after the nonlinear
+    // tonemapping curve and the clipping of the display. In a linear average one very bright sample at an edge
+    // saturates the whole pixel.
+    if (pc.resolveAfterTonemapping != 0) {
+        int sampleCount = textureSamples(radianceSamples);
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < sampleCount; ++i) {
+            sum += displayValue(texelFetch(radianceSamples, pixel, i).rgb, scattered);
+        }
+        outColor = vec4(sum / float(sampleCount), 1.0);
+        return;
+    }
+#endif
+    // Resolved linearly (average of the samples): what bloom uses
+    outColor = vec4(displayValue(texelFetch(radianceTexture, pixel, 0).rgb, scattered), 1.0);
 }

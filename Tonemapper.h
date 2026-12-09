@@ -15,10 +15,12 @@ public:
         VkDescriptorSetLayout frameLevelDescriptorSetLayout,
         VkImageView radianceView,
         VkImageView bloomView,
-        uint32_t bloomLevelCount
+        uint32_t bloomLevelCount,
+        VkImageView multisampledRadianceView // VK_NULL_HANDLE without MSAA
     ):
         m_device(device),
-        m_bloomLevelCount(bloomLevelCount)
+        m_bloomLevelCount(bloomLevelCount),
+        m_multisampled(multisampledRadianceView != VK_NULL_HANDLE)
     {
         VkSamplerCreateInfo samplerInfo {
             .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -30,9 +32,9 @@ public:
             .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         };
         vkCreateSampler(device, &samplerInfo, nullptr, &m_sampler);
-        m_descriptorSetLayout = createDescriptorSetLayout(device);
+        m_descriptorSetLayout = createDescriptorSetLayout(device, m_multisampled);
         m_descriptorPool = createDescriptorPool(device);
-        m_descriptorSet = createDescriptorSet(radianceView, bloomView);
+        m_descriptorSet = createDescriptorSet(radianceView, bloomView, multisampledRadianceView);
         m_pipelineLayout = createPipelineLayout(device, {frameLevelDescriptorSetLayout, m_descriptorSetLayout});
         m_pipeline = createPipeline(
             device,
@@ -41,7 +43,7 @@ public:
             subpass,
             m_pipelineLayout,
             "build/FullscreenTriangle.vertex.spv",
-            "build/Tonemap.fragment.spv"
+            m_multisampled ? "build/Tonemap.fragment.multisampled.spv" : "build/Tonemap.fragment.spv"
         );
     }
 
@@ -69,13 +71,14 @@ public:
         float reinhardWhitePoint = 1.0f,
         float bloomFraction = 0.0f,
         bool bloomOnly = false,
-        float displayHeadroom = 1.0f
+        float displayHeadroom = 1.0f,
+        bool resolveAfterTonemapping = false // with MSAA: average the tonemapped samples instead of the radiance
     ) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
-        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom};
+        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom, resolveAfterTonemapping};
         vkCmdPushConstants(commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants), &pushConstants);
 
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
@@ -90,10 +93,11 @@ private:
         int bloomLevelCount;
         int bloomOnly;
         float displayHeadroom;
+        int resolveAfterTonemapping;
     };
 
-    static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device) {
-        std::array bindings = {
+    static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device, bool multisampled) {
+        std::vector bindings = {
             VkDescriptorSetLayoutBinding {
                 .binding = 0,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -107,9 +111,17 @@ private:
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             },
         };
+        if (multisampled) {
+            bindings.push_back(VkDescriptorSetLayoutBinding {
+                .binding = 2,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            });
+        }
         VkDescriptorSetLayoutCreateInfo layoutInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = bindings.size(),
+            .bindingCount = static_cast<uint32_t>(bindings.size()),
             .pBindings = bindings.data(),
         };
 
@@ -120,7 +132,7 @@ private:
 
     static VkDescriptorPool createDescriptorPool(VkDevice device) {
         std::array poolSizes = {
-            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=2},
+            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=3},
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -134,7 +146,7 @@ private:
         return descriptorPool;
     }
 
-    VkDescriptorSet createDescriptorSet(VkImageView radianceView, VkImageView bloomView) const {
+    VkDescriptorSet createDescriptorSet(VkImageView radianceView, VkImageView bloomView, VkImageView multisampledRadianceView) const {
         VkDescriptorSetAllocateInfo allocInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool = m_descriptorPool,
@@ -153,7 +165,13 @@ private:
             .imageView = bloomView,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
-        std::array writes = {
+        // Read with texelFetch: the sampler is not used
+        VkDescriptorImageInfo multisampledRadianceInfo {
+            .sampler = m_sampler,
+            .imageView = multisampledRadianceView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        std::vector writes = {
             VkWriteDescriptorSet{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = descriptorSet,
@@ -173,7 +191,18 @@ private:
                 .pImageInfo = &bloomInfo,
             },
         };
-        vkUpdateDescriptorSets(m_device, writes.size(), writes.data(), 0, nullptr);
+        if (m_multisampled) {
+            writes.push_back(VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = descriptorSet,
+                .dstBinding = 2,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &multisampledRadianceInfo,
+            });
+        }
+        vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         return descriptorSet;
     }
 
@@ -318,6 +347,7 @@ private:
 
     VkDevice m_device;
     uint32_t m_bloomLevelCount;
+    bool m_multisampled;
     VkSampler m_sampler;
     VkPipelineLayout m_pipelineLayout;
     VkPipeline m_pipeline;

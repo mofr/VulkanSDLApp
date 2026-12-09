@@ -20,6 +20,8 @@ struct RenderingConfig {
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
     // Run the fragment shader for every sample (supersampling) instead of once per pixel
     bool sampleShading = false;
+    // Average MSAA samples after tonemapping (what the display shows) instead of the radiance
+    bool resolveAfterTonemapping = true;
     bool useMipMaps = true;
     int environmentIndex = 0;
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
@@ -162,6 +164,9 @@ bool renderingConfigGui(
             }
             ImGui::EndCombo();
         }
+    }
+    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT) {
+        changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
     }
     {
         if (ImGui::BeginCombo("Environment", options.environments[config.environmentIndex])) {

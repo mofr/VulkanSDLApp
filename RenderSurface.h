@@ -160,7 +160,8 @@ public:
             m_reinhardWhitePoint,
             m_bloomFraction,
             m_bloomOnly,
-            outputHeadroom()
+            outputHeadroom(),
+            m_resolveAfterTonemapping
         );
     }
 
@@ -254,6 +255,11 @@ public:
         m_displayHeadroom = displayHeadroom;
     }
 
+    // With MSAA: average the samples after tonemapping, or average the radiance
+    void setResolveParameters(bool afterTonemapping) {
+        m_resolveAfterTonemapping = afterTonemapping;
+    }
+
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
         m_bloomFraction = enabled ? scatteredFraction : 0.0f;
         m_bloomOnly = bloomOnly;
@@ -329,7 +335,8 @@ private:
                 extent.height,
                 m_colorImageFormat,
                 VK_IMAGE_TILING_OPTIMAL,
-                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                // Sampled: tonemapping resolves the samples after the tonemapping curve
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                 m_multisampledColorImage,
                 m_multisampledColorImageMemory,
@@ -372,7 +379,7 @@ private:
         createPresentPass();
         VkExtent2D extent = m_swapchain->getExtent();
         m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, extent, m_colorImageFormat, m_colorImageView);
-        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, extent, m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount());
+        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, extent, m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(), m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE);
     }
 
     // Renders linear radiance into m_colorImage (resolving MSAA), leaves it ready for sampling
@@ -413,11 +420,11 @@ private:
                 .format = m_colorImageFormat,
                 .samples = m_msaaSamples,
                 .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
                 .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                 .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             });
         }
         VkAttachmentReference depthAttachmentRef {
@@ -644,6 +651,7 @@ private:
     float m_exposure = 1.0f;
     float m_reinhardWhitePoint = 1.0f;
     float m_displayHeadroom = 1.0f;
+    bool m_resolveAfterTonemapping = true;
 
     // Only a floating point swapchain image holds values above SDR white
     float outputHeadroom() const {

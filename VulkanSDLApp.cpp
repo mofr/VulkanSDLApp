@@ -730,6 +730,7 @@ int main() {
         renderingConfigOptions.displayHeadroom = SDL_GetFloatProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
         renderSurface.setTonemappingParameters(config.tonemapOperator, config.exposure, config.reinhardWhitePoint, config.hdrOutput ? renderingConfigOptions.displayHeadroom : 1.0f);
         renderSurface.setBloomParameters(config.bloomEnabled, config.bloomScatteredFraction, config.bloomOnly);
+        renderSurface.setResolveParameters(config.resolveAfterTonemapping);
         renderSurface.postprocess(frame, frameLevelResources.descriptorSet(frame.swapchainImageIndex));
 
         ImGui_ImplVulkan_NewFrame();
