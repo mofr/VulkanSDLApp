@@ -1,6 +1,8 @@
 Rendering
 - (IN PROGRESS) Reduce specular aliasing
- - Centroid interpolation of fragment shader inputs at MSAA edges
+ - Interpolated normals facing away from the camera at silhouettes (Debug view: Backfacing normals):
+   smooth normals don't match faceted geometry; SSAA shows the same, so centroid interpolation won't help.
+   Try higher tessellation to confirm, then bend the shading normal towards the viewer
  - Geometric specular antialiasing: widen roughness by screen-space normal variance
  - Envmap prefiltering: filtered importance sampling and a low-discrepancy sequence (fireflies from bright lamps)
  - Revisit HDR-aware MSAA resolve (branch karis-resolve) after bloom

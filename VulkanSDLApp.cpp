@@ -174,6 +174,10 @@ public:
         std::copy_n(std::begin(lights), lightBlock.lightCount, std::begin(lightBlock.lights));
     }
 
+    void setDebugView(int frameIndex, int debugView) {
+        m_lightBlock.data()[frameIndex].debugView = debugView;
+    }
+
     void setEnvironment(int frameIndex, Environment const& env, VkSampler sampler) {
         VkDescriptorImageInfo envInfo {
             .sampler = sampler,
@@ -232,7 +236,7 @@ private:
     struct LightBlock {
         std::array<Light, 8> lights;
         int lightCount;
-        int _pad1;
+        int debugView;
         int _pad2;
         int _pad3;
     };
@@ -709,6 +713,7 @@ int main() {
 
         frameLevelResources.setViewProjection(frame.swapchainImageIndex, camera.getViewMatrix(), camera.getProjectionMatrix());
         frameLevelResources.setLights(frame.swapchainImageIndex, lights);
+        frameLevelResources.setDebugView(frame.swapchainImageIndex, static_cast<int>(config.debugView));
         frameLevelResources.setEnvironment(frame.swapchainImageIndex, environments[config.environmentIndex], environmentSampler);
 
         backgroundPipeline.draw(

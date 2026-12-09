@@ -18,6 +18,7 @@ struct Light {
 layout(set = 0, binding = 1) uniform LightBlock {
     Light lights[8];
     int lightCount;
+    int debugView; // RenderingConfig::DebugView
 };
 layout(set = 0, binding = 2) uniform samplerCube env;
 layout(set = 0, binding = 4) uniform Sun {
@@ -184,6 +185,17 @@ void main() {
     }
 
     result += emitFactor;
+
+    if (debugView == 1) {
+        // Fragment shader invocation rate: gl_FragCoord is the pixel center when shading once per pixel (black),
+        // and the sample position when shading per sample (gray after resolve)
+        vec2 offset = fract(gl_FragCoord.xy) - 0.5;
+        result = vec3(dot(offset, offset) * 4.0);
+    } else if (debugView == 2) {
+        // Interpolated normals facing away from the camera are magenta
+        float cosNV = dot(N, V);
+        result = cosNV < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.1 + 0.4 * cosNV);
+    }
 
     outColor = vec4(result, 1.0);
 }

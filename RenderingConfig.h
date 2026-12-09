@@ -6,6 +6,13 @@
 #include <imgui.h>
 
 struct RenderingConfig {
+    // Values are passed to the fragment shader as is
+    enum class DebugView : int {
+        Off = 0,
+        ShadingRate = 1,
+        BackfacingNormals = 2,
+    };
+
     VkSurfaceFormatKHR surfaceFormat;
     bool vsyncEnabled = true;
     float maxAnisotropy = 0;
@@ -17,6 +24,7 @@ struct RenderingConfig {
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
     float exposure = 1.0f;
     float reinhardWhitePoint = 1.0f;
+    DebugView debugView = DebugView::Off;
 };
 
 struct RenderingConfigOptions {
@@ -155,6 +163,14 @@ bool renderingConfigGui(
                 }
             }
             ImGui::EndCombo();
+        }
+    }
+    {
+        static const std::array labels = { "Off", "Shading rate", "Backfacing normals" };
+        int index = static_cast<int>(config.debugView);
+        if (ImGui::Combo("Debug view", &index, labels.data(), labels.size())) {
+            changed = true;
+            config.debugView = static_cast<RenderingConfig::DebugView>(index);
         }
     }
     ImGui::SeparatorText("Tonemapping");
