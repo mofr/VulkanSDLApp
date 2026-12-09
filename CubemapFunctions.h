@@ -492,21 +492,28 @@ void directionToFacePoint(glm::vec3 dir, int& face, float& u, float& v) {
     }
 }
 
-// Bilinear within one face, clamped at face edges
+// Bilinear without seams: texels beyond the face edge are taken from the neighbouring face
 glm::vec3 sampleCubemapFace(const std::vector<float>& level, int faceSize, int face, float u, float v) {
-    float x = glm::clamp((u + 1.0f) * 0.5f * faceSize - 0.5f, 0.0f, faceSize - 1.0f);
-    float y = glm::clamp((v + 1.0f) * 0.5f * faceSize - 0.5f, 0.0f, faceSize - 1.0f);
-    int x0 = static_cast<int>(x);
-    int y0 = static_cast<int>(y);
-    int x1 = std::min(x0 + 1, faceSize - 1);
-    int y1 = std::min(y0 + 1, faceSize - 1);
+    float x = (u + 1.0f) * 0.5f * faceSize - 0.5f; // [-0.5, faceSize - 0.5]
+    float y = (v + 1.0f) * 0.5f * faceSize - 0.5f;
+    int x0 = static_cast<int>(std::floor(x));
+    int y0 = static_cast<int>(std::floor(y));
     float fx = x - x0;
     float fy = y - y0;
     auto at = [&](int tx, int ty) {
-        const float* p = &level[((face * faceSize + ty) * faceSize + tx) * 3];
+        int texelFace = face;
+        if (tx < 0 || ty < 0 || tx >= faceSize || ty >= faceSize) {
+            // Direction through the center of the texel beyond the edge lands on the neighbouring face
+            float tu = (tx + 0.5f) * 2.0f / faceSize - 1.0f;
+            float tv = (ty + 0.5f) * 2.0f / faceSize - 1.0f;
+            directionToFacePoint(faceUVToDirection(static_cast<CubemapFace>(face), tu, tv), texelFace, tu, tv);
+            tx = glm::clamp(static_cast<int>((tu + 1.0f) * 0.5f * faceSize), 0, faceSize - 1);
+            ty = glm::clamp(static_cast<int>((tv + 1.0f) * 0.5f * faceSize), 0, faceSize - 1);
+        }
+        const float* p = &level[((texelFace * faceSize + ty) * faceSize + tx) * 3];
         return glm::vec3(p[0], p[1], p[2]);
     };
-    return glm::mix(glm::mix(at(x0, y0), at(x1, y0), fx), glm::mix(at(x0, y1), at(x1, y1), fx), fy);
+    return glm::mix(glm::mix(at(x0, y0), at(x0 + 1, y0), fx), glm::mix(at(x0, y0 + 1), at(x0 + 1, y0 + 1), fx), fy);
 }
 
 // Trilinear: bilinear within a face, linear between mip levels
@@ -561,8 +568,10 @@ glm::vec3 prefilterGGX(const CubemapMips& env, glm::vec3 normal, float roughness
         float d = cosTheta * cosTheta * (alpha2 - 1.0f) + 1.0f;
         float D = alpha2 / (M_PI * d * d);
         float sampleSolidAngle = 4.0f / (sampleCount * D);
-        // A texel of mip level k covers 4^k texels of level 0
-        float lod = 0.5f * std::log2(sampleSolidAngle / texelSolidAngle);
+        // A texel of mip level k covers 4^k texels of level 0.
+        // Bias +1 (from the paper): footprints of neighbouring samples overlap, otherwise a fixed sample pattern
+        // images a bright small light as separate copies that form rings around it
+        float lod = 0.5f * std::log2(sampleSolidAngle / texelSolidAngle) + 1.0f;
 
         color += sampleCubemapLod(env, L, lod) * NdotL;
         totalWeight += NdotL;
