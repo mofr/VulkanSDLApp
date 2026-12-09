@@ -551,7 +551,6 @@ int main() {
         renderSurface.getExtent(),
         renderSurface.getRenderPass(),
         renderSurface.getMsaaSamples(),
-        config.sampleShading,
         frameLevelResources.descriptorSetLayout()
     );
 
@@ -771,7 +770,7 @@ int main() {
             }
 
             pipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples, config.sampleShading);
-            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples, config.sampleShading);
+            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples);
 
             ImGui_ImplVulkan_Shutdown();
             ImGui_ImplVulkan_InitInfo init_info {

@@ -49,6 +49,15 @@ foreach shader_file : shader_list
     compiled_shaders += compiled_shader
 endforeach
 
+# Main fragment shader for SSAA: inputs are interpolated at every sample
+compiled_shaders += custom_target(
+    'shader.fragment.sample',
+    input : 'shader.fragment.glsl',
+    output : 'shader.fragment.sample.spv',
+    command : ['glslc', '-fshader-stage=fragment', '-DSAMPLE_SHADING', '@INPUT@', '-o', '@OUTPUT@'],
+    build_by_default : true,
+)
+
 shaders_dep = declare_dependency(sources: compiled_shaders)
 
 ProcessAssets  = executable(

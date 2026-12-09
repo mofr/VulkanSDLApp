@@ -287,7 +287,9 @@ private:
         VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
         fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragShaderStageInfo.module = createShaderModule(device, loadFile("build/shader.fragment.spv"));
+        bool perSample = sampleShading && rasterizationSamples > VK_SAMPLE_COUNT_1_BIT;
+        // Inputs must be interpolated at the sample positions too, otherwise all samples get the same values
+        fragShaderStageInfo.module = createShaderModule(device, loadFile(perSample ? "build/shader.fragment.sample.spv" : "build/shader.fragment.spv"));
         fragShaderStageInfo.pName = "main"; // Entry point in the shader
 
         std::array shaderStages = { vertShaderStageInfo, fragShaderStageInfo };
@@ -372,7 +374,7 @@ private:
         multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         multisampling.rasterizationSamples = rasterizationSamples;
         // Run the fragment shader for every sample instead of once per pixel (supersampling)
-        multisampling.sampleShadingEnable = sampleShading && rasterizationSamples > VK_SAMPLE_COUNT_1_BIT;
+        multisampling.sampleShadingEnable = perSample;
         multisampling.minSampleShading = 1.0f;
 
         VkPipelineColorBlendAttachmentState colorBlendAttachment{};

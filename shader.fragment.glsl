@@ -1,13 +1,19 @@
 #version 450
 
-// centroid: with MSAA interpolate inside the covered part of the pixel instead of the pixel center,
-// which can lie outside the triangle and extrapolate attributes
-layout(location = 0) centroid in vec3 fragPosition;
-layout(location = 1) centroid in vec3 fragNormal;
+// MSAA, one invocation per pixel: interpolate inside the covered part of the pixel (centroid),
+// the pixel center can lie outside the triangle and extrapolate attributes.
+// SSAA, one invocation per sample (SAMPLE_SHADING variant): interpolate at the sample position.
+#ifdef SAMPLE_SHADING
+#define INTERPOLATION sample
+#else
+#define INTERPOLATION centroid
+#endif
+layout(location = 0) INTERPOLATION in vec3 fragPosition;
+layout(location = 1) INTERPOLATION in vec3 fragNormal;
 layout(location = 2) in vec3 fragColor;
-layout(location = 3) centroid in vec2 fragUV;
+layout(location = 3) INTERPOLATION in vec2 fragUV;
 layout(location = 4) in vec3 cameraPos;
-layout(location = 5) in vec4 clipPosition; // debug only, default interpolation
+layout(location = 5) INTERPOLATION in vec4 clipPosition; // debug only
 
 layout(location = 0) out vec4 outColor;
 
@@ -211,7 +217,7 @@ void main() {
             result = vec3(0.1 + 0.4 * cosNV);
         }
     } else if (debugView == 3) {
-        // Where inputs are interpolated: stripes finer than a pixel computed from an input with default interpolation.
+        // Where inputs are interpolated: stripes finer than a pixel computed from an interpolated input.
         // Interpolated once per pixel (MSAA) they alias into moire, interpolated per sample (SSAA) they average towards gray.
         vec2 ndc = clipPosition.xy / clipPosition.w;
         result = vec3(step(0.5, fract(dot(ndc, vec2(0.8, 0.6)) * 2000.0)));
