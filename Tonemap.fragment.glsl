@@ -28,6 +28,8 @@ vec3 TonemapFilmicUncharted2(vec3 color)
     const float E = 0.02;
     const float F = 0.30;
     const float W = 11.2; // white point for normalization
+    const float exposureBias = 2.0; // part of the original curve (Hable 2010)
+    color *= exposureBias;
 
     vec3 curr = ((color * (A * color + C * B) + D * E) / 
                 (color * (A * color + B) + D * F)) - E / F;
