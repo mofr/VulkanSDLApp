@@ -1,10 +1,13 @@
 #version 450
 
-layout(location = 0) in vec3 fragPosition;
-layout(location = 1) in vec3 fragNormal;
+// centroid: with MSAA interpolate inside the covered part of the pixel instead of the pixel center,
+// which can lie outside the triangle and extrapolate attributes
+layout(location = 0) centroid in vec3 fragPosition;
+layout(location = 1) centroid in vec3 fragNormal;
 layout(location = 2) in vec3 fragColor;
-layout(location = 3) in vec2 fragUV;
+layout(location = 3) centroid in vec2 fragUV;
 layout(location = 4) in vec3 cameraPos;
+layout(location = 5) in vec4 clipPosition; // debug only, default interpolation
 
 layout(location = 0) out vec4 outColor;
 
@@ -187,14 +190,31 @@ void main() {
     result += emitFactor;
 
     if (debugView == 1) {
-        // Fragment shader invocation rate: gl_FragCoord is the pixel center when shading once per pixel (black),
+        // Where the fragment shader runs: gl_FragCoord is the pixel center when shading once per pixel (black),
         // and the sample position when shading per sample (gray after resolve)
         vec2 offset = fract(gl_FragCoord.xy) - 0.5;
         result = vec3(dot(offset, offset) * 4.0);
     } else if (debugView == 2) {
-        // Interpolated normals facing away from the camera are magenta
+        // Normals facing away from the camera:
+        // yellow - the triangle plane itself faces away (rasterized anyway, e.g. an almost edge-on triangle),
+        // magenta - the triangle faces the camera, but the interpolated normal doesn't.
+        // The triangle plane normal is recomputed from screen-space derivatives of the position
+        // and oriented outwards along the interpolated normal.
+        vec3 geometricNormal = normalize(cross(dFdx(fragPosition), dFdy(fragPosition)));
+        geometricNormal *= sign(dot(geometricNormal, N));
         float cosNV = dot(N, V);
-        result = cosNV < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.1 + 0.4 * cosNV);
+        if (dot(geometricNormal, V) < 0.0) {
+            result = vec3(1.0, 1.0, 0.0);
+        } else if (cosNV < 0.0) {
+            result = vec3(1.0, 0.0, 1.0);
+        } else {
+            result = vec3(0.1 + 0.4 * cosNV);
+        }
+    } else if (debugView == 3) {
+        // Where inputs are interpolated: stripes finer than a pixel computed from an input with default interpolation.
+        // Interpolated once per pixel (MSAA) they alias into moire, interpolated per sample (SSAA) they average towards gray.
+        vec2 ndc = clipPosition.xy / clipPosition.w;
+        result = vec3(step(0.5, fract(dot(ndc, vec2(0.8, 0.6)) * 2000.0)));
     }
 
     outColor = vec4(result, 1.0);

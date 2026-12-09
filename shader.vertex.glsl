@@ -10,6 +10,7 @@ layout(location = 1) out vec3 fragNormal;
 layout(location = 2) out vec3 fragColor;
 layout(location = 3) out vec2 fragUV;
 layout(location = 4) out vec3 cameraPos;
+layout(location = 5) out vec4 clipPosition;
 
 layout(set = 0, binding = 0) uniform ViewProjection {
     mat4 view;
@@ -28,4 +29,5 @@ void main() {
     cameraPos = vec3(inverse(view) * vec4(0, 0, 0, 1));
 
     gl_Position = projection * view * vec4(fragPosition, 1.0); // Clip space position
+    clipPosition = gl_Position;
 }
