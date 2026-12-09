@@ -49,11 +49,13 @@ vec3 TonemapACES(vec3 color)
     return clamp((color * (a * color + b)) / (color * (c * color + d) + e), 0.0, 1.0);
 }
 
+// The curve of Hejl and Burgess-Dawson includes the 1 / 2.2 display gamma: its output is decoded back to linear,
+// the swapchain image is linear
 vec3 TonemapHejl(vec3 color)
 {
     color = max(vec3(0.0), color - 0.004);
-    return (color * (6.2 * color + 0.5)) / 
-           (color * (6.2 * color + 1.7) + 0.06);
+    vec3 gammaEncoded = (color * (6.2 * color + 0.5)) / (color * (6.2 * color + 1.7) + 0.06);
+    return pow(gammaEncoded, vec3(2.2));
 }
 
 void main() {
