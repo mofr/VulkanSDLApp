@@ -75,6 +75,8 @@ const char* getTonemapOperatorName(Tonemapper::Operator op) {
         case Tonemapper::Operator::Uncharted2: return "Uncharted2";
         case Tonemapper::Operator::ACES: return "ACES";
         case Tonemapper::Operator::Hejl: return "Hejl-Burgess-Dawson";
+        case Tonemapper::Operator::PbrNeutral: return "Khronos PBR Neutral";
+        case Tonemapper::Operator::AgX: return "AgX";
     }
 }
 
@@ -197,6 +199,8 @@ bool renderingConfigGui(
     {
         static std::array operators = {
             Tonemapper::Operator::NoTonemapping,
+            Tonemapper::Operator::PbrNeutral,
+            Tonemapper::Operator::AgX,
             Tonemapper::Operator::Reinhard,
             Tonemapper::Operator::ACES,
             Tonemapper::Operator::Uncharted2,

@@ -61,6 +61,8 @@ public:
         Uncharted2 = 2,
         ACES = 3,
         Hejl = 4,
+        PbrNeutral = 5,
+        AgX = 6,
     };
 
     void tonemap(

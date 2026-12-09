@@ -8,7 +8,7 @@ layout(set = 1, binding = 2) uniform sampler2DMS radianceSamples; // MSAA sample
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants {
-    int tonemapOperator; // 0 = No tone mapping, 1 = Reinhard, 2 = Uncharted2, 3 = ACES, 4 = Hejl
+    int tonemapOperator; // 0 = No tone mapping, 1 = Reinhard, 2 = Uncharted2, 3 = ACES, 4 = Hejl, 5 = PBR Neutral, 6 = AgX
     float exposure;
     float reinhardWhitePoint;
     float bloomFraction; // fraction of light scattered by the optics
@@ -64,6 +64,69 @@ vec3 TonemapHejl(vec3 color)
     return pow(gammaEncoded, vec3(2.2));
 }
 
+// Khronos PBR Neutral (2024, github.com/KhronosGroup/ToneMapping): keeps colors as they are below the shoulder
+// and compresses and desaturates only the highlights, for faithful base colors. Linear Rec.709 in and out.
+// With the peak at H instead of 1: the small toe (offset) stays in SDR units, the shoulder is stretched to H.
+vec3 TonemapPbrNeutral(vec3 color, float H)
+{
+    const float startCompression = 0.8 - 0.04;
+    const float desaturation = 0.15;
+
+    float x = min(color.r, min(color.g, color.b));
+    float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+    color -= offset;
+
+    color /= H;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression) {
+        return color * H;
+    }
+    const float d = 1.0 - startCompression;
+    float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+
+    float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return mix(color, vec3(newPeak), g) * H;
+}
+
+// AgX (Troy Sobotka, default view transform of Blender since 4.0): log encoding and a sigmoid applied in a gamut
+// "inset" towards white, so that very bright saturated colors go to white without skewing their hue.
+// Minimal implementation with a polynomial fit of the sigmoid by Benjamin Wrensch. Linear Rec.709 in and out.
+vec3 agxDefaultContrastApprox(vec3 x)
+{
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+vec3 TonemapAgX(vec3 color)
+{
+    const mat3 inset = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 outset = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+
+    color = inset * color;
+    color = clamp(log2(max(color, vec3(1e-10))), minEv, maxEv);
+    color = (color - minEv) / (maxEv - minEv);
+    color = agxDefaultContrastApprox(color);
+    color = outset * color;
+    // The sigmoid outputs display encoded values (gamma 2.2), the swapchain image is linear
+    return pow(max(color, vec3(0.0)), vec3(2.2));
+}
+
 // Radiance as the display shows it: scattered light added, exposed, tonemapped into the headroom of the display
 vec3 displayValue(vec3 radiance, vec3 scattered) {
     if (pc.bloomFraction > 0.0) {
@@ -82,6 +145,8 @@ vec3 displayValue(vec3 radiance, vec3 scattered) {
         case 2: return H * TonemapFilmicUncharted2(x);
         case 3: return H * TonemapACES(x);
         case 4: return H * TonemapHejl(x);
+        case 5: return TonemapPbrNeutral(radiance, H);
+        case 6: return H * TonemapAgX(x);
         default: return min(radiance, vec3(H)); // No tone mapping: the display clips at its headroom
     }
 }
