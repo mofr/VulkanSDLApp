@@ -31,6 +31,7 @@ public:
         VkExtent2D extent, 
         VkRenderPass renderPass, 
         VkSampleCountFlagBits msaaSamples,
+        bool sampleShading,
         VkDescriptorSetLayout frameLevelDescriptorSetLayout,
         uint32_t poolSize
     ):
@@ -38,22 +39,24 @@ public:
         m_device(device),
         m_modelTransforms(physicalDevice, device, poolSize),
         m_msaaSamples(msaaSamples),
+        m_sampleShading(sampleShading),
         m_extent(extent),
         m_renderPass(renderPass)
     {
         m_descriptorSetLayoutMaterial = createDescriptorSetLayoutMaterial(device);
         m_descriptorSetLayoutModelTransform = createDescriptorSetLayoutModelTransform(device);
         m_layout = createPipelineLayout(device, {frameLevelDescriptorSetLayout, m_descriptorSetLayoutMaterial, m_descriptorSetLayoutModelTransform});
-        m_pipeline = createPipeline(device, extent, renderPass, m_layout, msaaSamples);
+        m_pipeline = createPipeline(device, extent, renderPass, m_layout, msaaSamples, sampleShading);
         m_descriptorPool = createDescriptorPool(device, poolSize);
         m_modelTransformDescriptorSets = createDescriptorSetsModelTransforms(poolSize);
     }
 
-    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples) {
+    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples, bool sampleShading) {
         m_msaaSamples = msaaSamples;
+        m_sampleShading = sampleShading;
         m_renderPass = renderPass;
         vkDestroyPipeline(m_device, m_pipeline, nullptr);
-        m_pipeline = createPipeline(m_device, m_extent, m_renderPass, m_layout, m_msaaSamples);
+        m_pipeline = createPipeline(m_device, m_extent, m_renderPass, m_layout, m_msaaSamples, m_sampleShading);
     }
 
     struct MaterialProps {
@@ -274,7 +277,7 @@ private:
         return pipelineLayout;
     }
 
-    static VkPipeline createPipeline(VkDevice device, VkExtent2D extent, VkRenderPass renderPass, VkPipelineLayout pipelineLayout, VkSampleCountFlagBits rasterizationSamples) {
+    static VkPipeline createPipeline(VkDevice device, VkExtent2D extent, VkRenderPass renderPass, VkPipelineLayout pipelineLayout, VkSampleCountFlagBits rasterizationSamples, bool sampleShading) {
         VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
         vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -367,8 +370,10 @@ private:
 
         VkPipelineMultisampleStateCreateInfo multisampling{};
         multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
         multisampling.rasterizationSamples = rasterizationSamples;
+        // Run the fragment shader for every sample instead of once per pixel (supersampling)
+        multisampling.sampleShadingEnable = sampleShading && rasterizationSamples > VK_SAMPLE_COUNT_1_BIT;
+        multisampling.minSampleShading = 1.0f;
 
         VkPipelineColorBlendAttachmentState colorBlendAttachment{};
         colorBlendAttachment.blendEnable = VK_FALSE;
@@ -434,6 +439,7 @@ private:
     UniformBuffer<ModelTransform[]> m_modelTransforms;
 
     VkSampleCountFlagBits m_msaaSamples;
+    bool m_sampleShading;
     VkExtent2D m_extent;
     VkRenderPass m_renderPass;
 };

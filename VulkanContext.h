@@ -11,6 +11,7 @@ public:
     VkInstance instance;
     VkPhysicalDevice physicalDevice;
     VkPhysicalDeviceProperties physicalDeviceProperties;
+    bool sampleRateShadingSupported = false;
     VkDevice device;
     uint32_t graphicsQueueFamilyIndex;
     VkQueue graphicsQueue;
@@ -74,6 +75,7 @@ public:
             if (!supportedFeatures.samplerAnisotropy) {
                 std::cout << "Sampler anisotropy is not supported!" << std::endl;
             }
+            sampleRateShadingSupported = supportedFeatures.sampleRateShading;
             physicalDevice = device;
             break;
         }
@@ -120,6 +122,7 @@ public:
             VkPhysicalDeviceFeatures deviceFeatures{};
             deviceFeatures.samplerAnisotropy = VK_TRUE;
             deviceFeatures.imageCubeArray = VK_TRUE;
+            deviceFeatures.sampleRateShading = sampleRateShadingSupported;
             VkDeviceCreateInfo deviceCreateInfo{};
             deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
             deviceCreateInfo.queueCreateInfoCount = 1;

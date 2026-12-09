@@ -13,15 +13,17 @@ public:
         VkExtent2D extent,
         VkRenderPass renderPass,
         VkSampleCountFlagBits msaaSamples,
+        bool sampleShading,
         VkDescriptorSetLayout frameLevelDescriptorSetLayout
     ): 
         m_device(device), 
         m_renderPass(renderPass),
         m_extent(extent),
-        m_msaaSamples(msaaSamples)
+        m_msaaSamples(msaaSamples),
+        m_sampleShading(sampleShading)
     {
         m_layout = createPipelineLayout(device, {frameLevelDescriptorSetLayout});
-        m_pipeline = createPipeline(device, extent, renderPass, m_layout, msaaSamples);
+        m_pipeline = createPipeline(device, extent, renderPass, m_layout, msaaSamples, sampleShading);
     }
 
     ~CubemapBackgroundPipeline() {
@@ -29,11 +31,12 @@ public:
         vkDestroyPipelineLayout(m_device, m_layout, nullptr);
     }
 
-    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples) {
+    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples, bool sampleShading) {
         m_msaaSamples = msaaSamples;
+        m_sampleShading = sampleShading;
         m_renderPass = renderPass;
         vkDestroyPipeline(m_device, m_pipeline, nullptr);
-        m_pipeline = createPipeline(m_device, m_extent, m_renderPass, m_layout, m_msaaSamples);
+        m_pipeline = createPipeline(m_device, m_extent, m_renderPass, m_layout, m_msaaSamples, m_sampleShading);
     }
 
     void draw(
@@ -66,7 +69,8 @@ private:
         VkExtent2D extent,
         VkRenderPass renderPass,
         VkPipelineLayout pipelineLayout,
-        VkSampleCountFlagBits rasterizationSamples
+        VkSampleCountFlagBits rasterizationSamples,
+        bool sampleShading
     ) {
         VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
         vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -125,8 +129,10 @@ private:
 
         VkPipelineMultisampleStateCreateInfo multisampling{};
         multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisampling.sampleShadingEnable = VK_FALSE;
         multisampling.rasterizationSamples = rasterizationSamples;
+        // Run the fragment shader for every sample instead of once per pixel (supersampling)
+        multisampling.sampleShadingEnable = sampleShading && rasterizationSamples > VK_SAMPLE_COUNT_1_BIT;
+        multisampling.minSampleShading = 1.0f;
 
         VkPipelineColorBlendAttachmentState colorBlendAttachment{};
         colorBlendAttachment.blendEnable = VK_FALSE;
@@ -183,6 +189,7 @@ private:
     VkRenderPass m_renderPass;
     VkExtent2D m_extent;
     VkSampleCountFlagBits m_msaaSamples;
+    bool m_sampleShading;
     VkPipelineLayout m_layout;
     VkPipeline m_pipeline;
 };

@@ -537,6 +537,7 @@ int main() {
 
     RenderingConfigOptions renderingConfigOptions {
         .physicalDeviceProperties = vulkanContext.physicalDeviceProperties,
+        .sampleRateShadingSupported = vulkanContext.sampleRateShadingSupported,
         .environments = environmentLabels,
         .surfaceFormats = supportedSurfaceFormats,
     };
@@ -546,6 +547,7 @@ int main() {
         renderSurface.getExtent(),
         renderSurface.getRenderPass(),
         renderSurface.getMsaaSamples(),
+        config.sampleShading,
         frameLevelResources.descriptorSetLayout()
     );
 
@@ -555,6 +557,7 @@ int main() {
         renderSurface.getExtent(),
         renderSurface.getRenderPass(),
         renderSurface.getMsaaSamples(),
+        config.sampleShading,
         frameLevelResources.descriptorSetLayout(),
         1024
     );
@@ -762,8 +765,8 @@ int main() {
                 renderSurface.setDisplayFormat(config.surfaceFormat);
             }
 
-            pipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples);
-            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples);
+            pipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples, config.sampleShading);
+            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples, config.sampleShading);
 
             ImGui_ImplVulkan_Shutdown();
             ImGui_ImplVulkan_InitInfo init_info {

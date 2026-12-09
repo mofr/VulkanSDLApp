@@ -10,6 +10,8 @@ struct RenderingConfig {
     bool vsyncEnabled = true;
     float maxAnisotropy = 0;
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
+    // Run the fragment shader for every sample (supersampling) instead of once per pixel
+    bool sampleShading = false;
     bool useMipMaps = true;
     int environmentIndex = 0;
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
@@ -19,6 +21,7 @@ struct RenderingConfig {
 
 struct RenderingConfigOptions {
     VkPhysicalDeviceProperties const& physicalDeviceProperties;
+    bool sampleRateShadingSupported;
     std::span<const char*> environments;
     std::span<VkSurfaceFormatKHR> surfaceFormats;
     std::span<const char*> surfaceFormatLabels;
@@ -102,31 +105,45 @@ bool renderingConfigGui(
         }
     }
     {
-        static const std::array labels = { "Off", "2", "4", "8", "16", "32", "64" };
-        static const std::array values = { 
-            VK_SAMPLE_COUNT_1_BIT,
+        // MSAA: coverage per sample, fragment shader once per pixel.
+        // SSAA: the same samples, but the fragment shader runs for every sample.
+        struct Mode {
+            std::string label;
+            VkSampleCountFlagBits samples;
+            bool sampleShading;
+        };
+        static const std::array sampleCounts = {
             VK_SAMPLE_COUNT_2_BIT,
             VK_SAMPLE_COUNT_4_BIT,
             VK_SAMPLE_COUNT_8_BIT,
             VK_SAMPLE_COUNT_16_BIT,
             VK_SAMPLE_COUNT_32_BIT,
-            VK_SAMPLE_COUNT_64_BIT
+            VK_SAMPLE_COUNT_64_BIT,
         };
-        int elemCount = 1;
-        VkSampleCountFlags counts = options.physicalDeviceProperties.limits.framebufferColorSampleCounts & options.physicalDeviceProperties.limits.framebufferDepthSampleCounts;
-        if (counts & VK_SAMPLE_COUNT_2_BIT) { elemCount = 2; }
-        if (counts & VK_SAMPLE_COUNT_4_BIT) { elemCount = 3; }
-        if (counts & VK_SAMPLE_COUNT_8_BIT) { elemCount = 4; }
-        if (counts & VK_SAMPLE_COUNT_16_BIT) { elemCount = 5; }
-        if (counts & VK_SAMPLE_COUNT_32_BIT) { elemCount = 6; }
-        if (counts & VK_SAMPLE_COUNT_64_BIT) { elemCount = 7; }
-        int elem = 0;
-        for (elem = 0; elem < elemCount; ++elem) {
-            if (config.msaaSamples == values[elem]) break;
+        VkSampleCountFlags supportedCounts = options.physicalDeviceProperties.limits.framebufferColorSampleCounts & options.physicalDeviceProperties.limits.framebufferDepthSampleCounts;
+        std::vector<Mode> modes = {{"Off", VK_SAMPLE_COUNT_1_BIT, false}};
+        for (auto count : sampleCounts) {
+            if (supportedCounts & count) modes.push_back({"MSAA " + std::to_string(count) + "x", count, false});
         }
-        if (ImGui::SliderInt("Multisampling", &elem, 0, elemCount - 1, labels[elem])) {
-            changed = true;
-            config.msaaSamples = values[elem];
+        if (options.sampleRateShadingSupported) {
+            for (auto count : sampleCounts) {
+                if (supportedCounts & count) modes.push_back({"SSAA " + std::to_string(count) + "x", count, true});
+            }
+        }
+        auto isCurrent = [&](Mode const& mode) {
+            bool sampleShading = config.sampleShading && config.msaaSamples > VK_SAMPLE_COUNT_1_BIT;
+            return mode.samples == config.msaaSamples && mode.sampleShading == sampleShading;
+        };
+        auto current = std::find_if(modes.begin(), modes.end(), isCurrent);
+        if (ImGui::BeginCombo("Antialiasing", current != modes.end() ? current->label.c_str() : "Unknown")) {
+            for (auto const& mode : modes) {
+                if (ImGui::Selectable(mode.label.c_str(), isCurrent(mode))) {
+                    changed = true;
+                    config.msaaSamples = mode.samples;
+                    config.sampleShading = mode.sampleShading;
+                }
+            }
+            ImGui::EndCombo();
         }
     }
     {
