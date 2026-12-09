@@ -104,22 +104,6 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
     return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
 }
 
-float computeSpecularMipLevel(float roughness, vec3 R, float mipLevels) {
-    // Derivatives of the reflection vector (how fast R changes across screen)
-    vec3 dRdx = dFdx(R);
-    vec3 dRdy = dFdy(R);
-
-    float faceSize = pow(2.0, mipLevels);
-    float changeRate = length(dRdx + dRdy);
-    float screenMipLevel = log2(changeRate * sqrt(faceSize));
-
-    // Roughness remapping, assuming that at mip level 6 roughness = 1
-    float roughnessMipLevel = roughness * 6;
-
-    // Final mip level: maximum of roughness and screen-derived blur
-    return clamp(max(roughnessMipLevel, screenMipLevel), 0, mipLevels - 1);
-}
-
 void main() {
     vec3 baseColor = texture(baseColorTexture, fragUV).rgb * baseColorFactor;
     float roughness = texture(roughnessTexture, fragUV).r * roughnessFactor;
@@ -170,14 +154,14 @@ void main() {
         result += ambient_kD * diffusedRadiance * albedo;
 
         // Specular component
+        // Prefiltered mips are linear in roughness: mip = roughness * (mipLevels - 1), see prefilterEnvmap
         float mipLevels = textureQueryLevels(env);
-        float mipLevel = computeSpecularMipLevel(roughness, R, mipLevels);
+        float mipLevel = roughness * (mipLevels - 1);
         vec3 envColor = textureLod(env, R, mipLevel).rgb;
         vec2 dfg = texture(dfgLut, vec2(sqrt(NdotV), roughness)).rg;
         float scale = dfg.r;
         float bias = dfg.g;
         vec3 specularColor = scale * F + bias;
-        specularColor = clamp(specularColor, 0.0, 0.99);
         vec3 specularIBL = envColor * specularColor;
         result += specularIBL;
     }
