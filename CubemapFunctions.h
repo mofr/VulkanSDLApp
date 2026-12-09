@@ -1,6 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
+#include <random>
+#include <thread>
 #include <tinyexr.h>
 #include <iostream>
 #include <ktx.h>
@@ -16,6 +19,24 @@ enum CubemapFace {
     POSITIVE_Z = 4,
     NEGATIVE_Z = 5
 };
+
+// Calls body(i) for every i in [0, count) using all hardware threads
+template <typename Body>
+void parallelFor(int count, Body const& body) {
+    unsigned threadCount = std::max(1u, std::thread::hardware_concurrency());
+    std::atomic<int> next = 0;
+    std::vector<std::thread> threads;
+    for (unsigned t = 0; t < threadCount; ++t) {
+        threads.emplace_back([&] {
+            for (int i = next++; i < count; i = next++) {
+                body(i);
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+}
 
 // Convert 3D direction vector to 2D equirectangular coordinates
 void directionToEquirectangular(float x, float y, float z, float& u, float& v) {
@@ -289,7 +310,8 @@ std::vector<glm::vec3> loadSHCoeffs(const char* filename) {
     return shCoeffs;
 }
 
-glm::vec3 importanceSampleGGX(const ImageData& equirectangularImage, const glm::vec3& normal, float roughness, int sampleCount) {
+glm::vec3 importanceSampleGGX(const ImageData& equirectangularImage, const glm::vec3& normal, float roughness, int sampleCount, std::mt19937& rng) {
+    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
     glm::vec3 color(0.0f);
     float totalWeight = 0.0f;
 
@@ -301,9 +323,9 @@ glm::vec3 importanceSampleGGX(const ImageData& equirectangularImage, const glm::
     float alpha = roughness * roughness;
     
     for (int i = 0; i < sampleCount; ++i) {
-        // TODO: use a proper random number generator
-        float xi1 = static_cast<float>(rand()) / static_cast<float>(RAND_MAX);
-        float xi2 = static_cast<float>(rand()) / static_cast<float>(RAND_MAX);
+        // TODO: a low-discrepancy sequence would converge faster than pseudo-random numbers
+        float xi1 = uniform(rng);
+        float xi2 = uniform(rng);
         
         // Importance sample GGX distribution
         float phi = 2.0f * M_PI * xi1;
@@ -338,24 +360,28 @@ std::vector<float> filterCubemapForRoughness(const ImageData& equirectangularIma
     // Allocate memory for 6 faces * faceSize^2 * 3 channels (RGB)
     std::vector<float> cubemapData(6 * faceSize * faceSize * 3);
     
-    // For each face of the cubemap
-    for (int face = 0; face < 6; ++face) {
-        for (int y = 0; y < faceSize; ++y) {
-            for (int x = 0; x < faceSize; ++x) {
-                glm::vec3 dir = facePointToDirection(static_cast<CubemapFace>(face), faceSize, x, y);
-                
-                // Apply importance sampling based on GGX/Trowbridge-Reitz distribution
-                glm::vec3 filteredColor = importanceSampleGGX(equirectangularImage, dir, roughness, sampleCount);
-                
-                // Store in cubemap data
-                int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
-                cubemapData[pixelIndex + 0] = filteredColor.r;
-                cubemapData[pixelIndex + 1] = filteredColor.g;
-                cubemapData[pixelIndex + 2] = filteredColor.b;
-            }
+    // Rows of all faces are processed in parallel
+    parallelFor(6 * faceSize, [&](int row) {
+        int face = row / faceSize;
+        int y = row % faceSize;
+
+        // Seeded per row so that the result does not depend on thread scheduling
+        std::mt19937 rng(static_cast<uint32_t>(row));
+
+        for (int x = 0; x < faceSize; ++x) {
+            glm::vec3 dir = facePointToDirection(static_cast<CubemapFace>(face), faceSize, x, y);
+
+            // Apply importance sampling based on GGX/Trowbridge-Reitz distribution
+            glm::vec3 filteredColor = importanceSampleGGX(equirectangularImage, dir, roughness, sampleCount, rng);
+
+            // Store in cubemap data
+            int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
+            cubemapData[pixelIndex + 0] = filteredColor.r;
+            cubemapData[pixelIndex + 1] = filteredColor.g;
+            cubemapData[pixelIndex + 2] = filteredColor.b;
         }
-    }
-    
+    });
+
     return cubemapData;
 }
 

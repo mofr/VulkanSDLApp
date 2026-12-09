@@ -67,6 +67,7 @@ ProcessAssets  = executable(
         dependencies: [
                 dependency('ktx'),
                 dependency('glm'),
+                dependency('threads'),
         ],
 )
 
