@@ -29,6 +29,7 @@ layout(set = 0, binding = 4) uniform Sun {
     vec3 _sunPadding3;
 };
 layout(set = 0, binding = 5) uniform sampler2D dfgLut;
+layout(set = 0, binding = 6) uniform samplerCubeArray envSpecular;
 
 layout(set = 1, binding = 0) uniform sampler2D baseColorTexture;
 layout(set = 1, binding = 1) uniform sampler2D roughnessTexture;
@@ -104,6 +105,25 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
     return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
 }
 
+// Prefiltered environment radiance reflected in direction R for the given roughness.
+// Roughness axis: env is roughness 0 (original radiance), envSpecular layer i is GGX-prefiltered roughness (i + 1) / layerCount,
+// neighbouring roughness levels are blended linearly.
+// Pixel footprint axis: every texture has its own box-filtered mip chain, so the hardware selects the mip level
+// and filters anisotropically from the implicit derivatives of R.
+vec3 sampleSpecularEnvironment(vec3 R, float roughness) {
+    float layerCount = float(textureSize(envSpecular, 0).z);
+    float level = clamp(roughness, 0.0, 1.0) * layerCount; // 0 = env, k = envSpecular layer k - 1
+    float lowLevel = min(floor(level), layerCount - 1.0);
+    float t = level - lowLevel;
+
+    // All textures are sampled unconditionally: implicit derivatives require uniform control flow
+    vec3 original = texture(env, R).rgb;
+    vec3 lowLayer = texture(envSpecular, vec4(R, max(lowLevel - 1.0, 0.0))).rgb;
+    vec3 highLayer = texture(envSpecular, vec4(R, lowLevel)).rgb;
+    vec3 low = lowLevel == 0.0 ? original : lowLayer;
+    return mix(low, highLayer, t);
+}
+
 void main() {
     vec3 baseColor = texture(baseColorTexture, fragUV).rgb * baseColorFactor;
     float roughness = texture(roughnessTexture, fragUV).r * roughnessFactor;
@@ -154,10 +174,7 @@ void main() {
         result += ambient_kD * diffusedRadiance * albedo;
 
         // Specular component
-        // Prefiltered mips are linear in roughness: mip = roughness * (mipLevels - 1), see prefilterEnvmap
-        float mipLevels = textureQueryLevels(env);
-        float mipLevel = roughness * (mipLevels - 1);
-        vec3 envColor = textureLod(env, R, mipLevel).rgb;
+        vec3 envColor = sampleSpecularEnvironment(R, roughness);
         vec2 dfg = texture(dfgLut, vec2(sqrt(NdotV), roughness)).rg;
         float scale = dfg.r;
         float bias = dfg.g;

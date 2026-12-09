@@ -1,10 +1,10 @@
 Rendering
-- (IN PROGRESS) IBL specular reflections
- - Reduce IBL reflection aliasing at grazing angles at distance
-  - Use array of cubemaps for different roughness levels to free mip levels for 
-  - Or a bit trickier, but more efficient: calculate mipLevel based on two parameters: roughness, screen-space footprint of the reflection direction
- - The computation is long: either use GPU or cache it OR lower sample count while debugging
- - Use proper random number generator in GGX importance sampling
+- (IN PROGRESS) Reduce specular aliasing
+ - Centroid interpolation of fragment shader inputs at MSAA edges
+ - Geometric specular antialiasing: widen roughness by screen-space normal variance
+ - Envmap prefiltering: filtered importance sampling and a low-discrepancy sequence (fireflies from bright lamps)
+ - Revisit HDR-aware MSAA resolve (branch karis-resolve) after bloom
+- Envmap prefiltering takes ~80s: move it to GPU or cache the results
 - Supersampling, https://developer.download.nvidia.com/SDK/10.5/opengl/src/FroggyAA/doc/FroggyAA.pdf
 - Implement normal mapping
 - Animate lights (position and color/intensity)

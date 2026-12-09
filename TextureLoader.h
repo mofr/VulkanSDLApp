@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <iostream>
+#include <unordered_map>
 #include <vulkan/vulkan.h>
 #include <ktxvulkan.h>
 
@@ -82,6 +83,31 @@ public:
         VkImageView imageView;
         if (vkCreateImageView(m_deviceInfo.device, &viewInfo, nullptr, &imageView) != VK_SUCCESS) {
             throw std::runtime_error("failed to create texture image view!");
+        }
+        m_imageViews.push_back(imageView);
+        m_viewImages[imageView] = {texture.image, texture.imageFormat, texture.levelCount};
+        return imageView;
+    }
+
+    // View of a cubemap loaded by this loader as a cubemap array with a single layer
+    VkImageView createCubeArrayView(VkImageView cubemapView) {
+        ViewImage const& viewImage = m_viewImages.at(cubemapView);
+        VkImageViewCreateInfo viewInfo {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = viewImage.image,
+            .viewType = VK_IMAGE_VIEW_TYPE_CUBE_ARRAY,
+            .format = viewImage.format,
+            .subresourceRange = {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = viewImage.levelCount,
+                .baseArrayLayer = 0,
+                .layerCount = 6,
+            },
+        };
+        VkImageView imageView;
+        if (vkCreateImageView(m_deviceInfo.device, &viewInfo, nullptr, &imageView) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create cube array image view!");
         }
         m_imageViews.push_back(imageView);
         return imageView;
@@ -188,13 +214,21 @@ public:
 
         m_images.push_back(textureImage);
         m_imageViews.push_back(imageView);
+        m_viewImages[imageView] = {textureImage, imageFormat, mipLevels};
 
         return imageView;
     }
 
 private:
+    struct ViewImage {
+        VkImage image;
+        VkFormat format;
+        uint32_t levelCount;
+    };
+
     ktxVulkanDeviceInfo m_deviceInfo;
     std::vector<VkImage> m_images;
     std::vector<VkImageView> m_imageViews;
     std::vector<ktxVulkanTexture> m_ktxTextures;
+    std::unordered_map<VkImageView, ViewImage> m_viewImages;
 };

@@ -158,9 +158,17 @@ Spherical harmonics approximate the irradiance (all incoming light).
 
 Then spherical harmonics are weighted to accomodate the convolution with Lambertian BRDF (cos(theta)).
 
-The environment map is prefiltered during build time:
-- Mip level 0 represent the original radiance map
-- Higher levels represent the prefiltered BRDF for different roughness levels
+Specular reflections need the environment filtered along two independent axes, so they are kept apart:
+- Roughness (convolution with the GGX lobe of the material): selected explicitly by the shader.
+- Pixel footprint (the solid angle of reflected directions seen by one pixel): selected by the hardware via mip levels and anisotropic filtering from the implicit derivatives of the reflection vector.
+
+Each environment is processed at build time into two files:
+- `<name>.ktx2`: the original radiance cubemap with a box-filtered mip chain. Face size defaults to panorama width / 4 (one face covers 90 degrees). Used for the background and as roughness 0.
+- `<name>.specular.ktx2`: a cubemap array, layer `i` is the environment prefiltered with GGX for roughness `(i + 1) / layerCount` (8 layers of 256 by default). Every layer has its own box-filtered mip chain.
+
+The shader blends the two neighbouring roughness levels and samples each with `texture()`, so mip levels keep their usual meaning and anisotropic filtering works.
+
+Required face size for a roughness is roughly `2.3 / roughness^2` (about 3 texels across the GGX lobe), so 256 is enough for roughness >= ~0.1; below that the shader blends the original map with the first layer.
 
 To debug the ktx2 files:
 
@@ -182,6 +190,7 @@ Set 0: frame-level data
   Binding 3: UBO env diffuse harmonics
   Binding 4: UBO sun
   Binding 5: BRDF LUT for specular IBL
+  Binding 6: prefiltered specular envmap (cubemap array, one layer per roughness level)
 Set 1: material data
 Set 2: per-object data
 ```

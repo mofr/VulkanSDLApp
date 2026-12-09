@@ -180,6 +180,11 @@ public:
             .imageView = env.backgroundImageView,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
+        VkDescriptorImageInfo envSpecularInfo {
+            .sampler = sampler,
+            .imageView = env.specularImageView,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
         std::array writes = {
             VkWriteDescriptorSet{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -189,6 +194,15 @@ public:
                 .descriptorCount = 1,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 .pImageInfo = &envInfo,
+            },
+            VkWriteDescriptorSet{
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = m_descriptorSets[frameIndex],
+                .dstBinding = 6,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .pImageInfo = &envSpecularInfo,
             },
         };
         vkUpdateDescriptorSets(m_device, writes.size(), writes.data(), 0, nullptr);
@@ -261,6 +275,12 @@ private:
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             },
+            VkDescriptorSetLayoutBinding {
+                .binding = 6,
+                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            },
         };
         VkDescriptorSetLayoutCreateInfo layoutInfo{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -276,7 +296,7 @@ private:
     static VkDescriptorPool createDescriptorPool(VkDevice device, uint32_t framesInFlight) {
         std::array poolSizes = {
             VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount=4 * framesInFlight},
-            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=2 * framesInFlight},
+            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=3 * framesInFlight},
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -458,35 +478,42 @@ int main() {
     });
     config.surfaceFormat = renderSurface.getFormat();
 
+    // Cubemaps without prefiltered specular data reflect like mirrors at any roughness
+    VkImageView yokohamaCubemap = textureLoader.loadKtx("assets/cubemap_yokohama_rgba.ktx");
+    VkImageView debugCubemap = textureLoader.loadCubemap(
+        vulkanContext.physicalDevice,
+        vulkanContext.device,
+        vulkanContext.commandPool,
+        vulkanContext.graphicsQueue,
+        {
+            "assets/debug-cubemap/px.png",
+            "assets/debug-cubemap/nx.png",
+            "assets/debug-cubemap/py.png",
+            "assets/debug-cubemap/ny.png",
+            "assets/debug-cubemap/pz.png",
+            "assets/debug-cubemap/nz.png",
+        }
+    );
     std::vector<Environment> environments = {
         {
-            textureLoader.loadKtx("build/golden_gate_hills_4k.ktx2"),
-            loadSHCoeffs("build/golden_gate_hills_4k.sh.txt"),
-            loadSunFromYaml("build/golden_gate_hills_4k.sun.yaml"),
+            .backgroundImageView = textureLoader.loadKtx("build/golden_gate_hills_4k.ktx2"),
+            .specularImageView = textureLoader.loadKtx("build/golden_gate_hills_4k.specular.ktx2"),
+            .diffuseSphericalHarmonics = loadSHCoeffs("build/golden_gate_hills_4k.sh.txt"),
+            .sun = loadSunFromYaml("build/golden_gate_hills_4k.sun.yaml"),
         },
         {
-            textureLoader.loadKtx("build/mirrored_hall_1k.ktx2"),
-            loadSHCoeffs("build/mirrored_hall_1k.sh.txt"),
+            .backgroundImageView = textureLoader.loadKtx("build/mirrored_hall_1k.ktx2"),
+            .specularImageView = textureLoader.loadKtx("build/mirrored_hall_1k.specular.ktx2"),
+            .diffuseSphericalHarmonics = loadSHCoeffs("build/mirrored_hall_1k.sh.txt"),
         },
         {
-            textureLoader.loadKtx("assets/cubemap_yokohama_rgba.ktx"),
-            {{0.5f, 0.5f, 1.0f}},
+            .backgroundImageView = yokohamaCubemap,
+            .specularImageView = textureLoader.createCubeArrayView(yokohamaCubemap),
+            .diffuseSphericalHarmonics = {{0.5f, 0.5f, 1.0f}},
         },
         {
-            .backgroundImageView = textureLoader.loadCubemap(
-                vulkanContext.physicalDevice,
-                vulkanContext.device,
-                vulkanContext.commandPool,
-                vulkanContext.graphicsQueue,
-                {
-                    "assets/debug-cubemap/px.png",
-                    "assets/debug-cubemap/nx.png",
-                    "assets/debug-cubemap/py.png",
-                    "assets/debug-cubemap/ny.png",
-                    "assets/debug-cubemap/pz.png",
-                    "assets/debug-cubemap/nz.png",
-                }
-            ),
+            .backgroundImageView = debugCubemap,
+            .specularImageView = textureLoader.createCubeArrayView(debugCubemap),
             .sun={
                 .dir={-0.432382f, -0.678913f, 0.593399f},
                 .radiance={96891.0f, 98097.0f, 100099.0f},
