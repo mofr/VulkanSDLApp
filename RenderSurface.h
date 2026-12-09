@@ -63,7 +63,7 @@ public:
         m_renderFences(args.framesInFlight),
         m_commandBuffers(args.framesInFlight)
     {
-        if (SDL_Vulkan_CreateSurface(m_window, m_instance, &m_surface) != SDL_TRUE) {
+        if (!SDL_Vulkan_CreateSurface(m_window, m_instance, nullptr, &m_surface)) {
             std::cerr << SDL_GetError() << std::endl;
             throw std::runtime_error("Failed to create Vulkan surface");
         }
@@ -615,7 +615,7 @@ private:
     VkExtent2D getWindowExtent() const {
         int width;
         int height;
-        SDL_GetWindowSize(m_window, &width, &height);
+        SDL_GetWindowSizeInPixels(m_window, &width, &height);
         return {(uint32_t)width, (uint32_t)height};
     }
 

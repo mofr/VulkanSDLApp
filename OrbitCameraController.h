@@ -16,7 +16,7 @@ public:
     }
 
     void update(Camera & camera, const SDL_Event & event, [[maybe_unused]] float deltaTime) override {
-        if (event.type == SDL_MOUSEMOTION) {
+        if (event.type == SDL_EVENT_MOUSE_MOTION) {
             float normalizedX = static_cast<float>(event.motion.x) / windowWidth - 0.5f;
             cameraAngle = -normalizedX * 360.0f * 4;
 

@@ -2,8 +2,8 @@
 #include <fstream>
 #include <map>
 #include <chrono>
-#include <SDL.h>
-#include <SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
 #include <glm/glm.hpp>
@@ -12,7 +12,7 @@
 #include <glm/gtx/string_cast.hpp>
 
 #include <imgui.h>
-#include <imgui_impl_sdl2.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 
 #include <ktxvulkan.h>
@@ -421,11 +421,11 @@ int main() {
 
     uint32_t width = 1024;
     uint32_t height = 768;
-    if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::cerr << "Failed to initialize SDL: " << SDL_GetError() << std::endl;
         return -1;
     }
-    SDL_Window* window = SDL_CreateWindow("Vulkan SDL App", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, SDL_WINDOW_VULKAN);
+    SDL_Window* window = SDL_CreateWindow("Vulkan SDL App", width, height, SDL_WINDOW_VULKAN);
     if (!window) {
         std::cerr << "Failed to create window: " << SDL_GetError() << std::endl;
         SDL_Quit();
@@ -645,14 +645,14 @@ int main() {
     OrbitCameraController orbitCameraController(width, height, glm::vec3(0.0f, 3.0f, 5.0f));
     FlyingCameraController flyingCameraController;
     CameraController* cameraController = &flyingCameraController;
-    SDL_SetRelativeMouseMode(SDL_TRUE);
+    SDL_SetWindowRelativeMouseMode(window, true);
     bool controlCamera = true;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    ImGui_ImplSDL2_InitForVulkan(window);
+    ImGui_ImplSDL3_InitForVulkan(window);
     ImGui_ImplVulkan_InitInfo init_info {
         .Instance = vulkanContext.instance,
         .PhysicalDevice = vulkanContext.physicalDevice,
@@ -683,22 +683,22 @@ int main() {
         lastUpdateTime = now;
 
         while (SDL_PollEvent(&event)) {
-            ImGui_ImplSDL2_ProcessEvent(&event);
-            if (event.type == SDL_QUIT) {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT) {
                 running = false;
             }
-            if (event.type == SDL_KEYDOWN) {
-                if (event.key.keysym.sym == SDLK_ESCAPE) {
+            if (event.type == SDL_EVENT_KEY_DOWN) {
+                if (event.key.key == SDLK_ESCAPE) {
                     running = false;
                 }
-                if (event.key.keysym.sym == SDLK_1) {
+                if (event.key.key == SDLK_1) {
                     cameraController = &flyingCameraController;
                 }
-                if (event.key.keysym.sym == SDLK_2) {
+                if (event.key.key == SDLK_2) {
                     cameraController = &orbitCameraController;
                 }
-                if (event.key.keysym.sym == SDLK_RETURN) {
-                    SDL_SetRelativeMouseMode((SDL_bool)(SDL_GetRelativeMouseMode() ^ 1));
+                if (event.key.key == SDLK_RETURN) {
+                    SDL_SetWindowRelativeMouseMode(window, !SDL_GetWindowRelativeMouseMode(window));
                     controlCamera = !controlCamera;
                 }
             }
@@ -731,7 +731,7 @@ int main() {
         renderSurface.postprocess(frame, frameLevelResources.descriptorSet(frame.swapchainImageIndex));
 
         ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         RenderingConfig stagingConfig = config;
         bool configChanged = renderingConfigGui(stagingConfig, renderingConfigOptions, dt);
@@ -794,7 +794,7 @@ int main() {
     // Cleanup
     vkDeviceWaitIdle(vulkanContext.device);
     ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     // First need to delete all child objects
     // vkDestroyInstance(instance, nullptr);
