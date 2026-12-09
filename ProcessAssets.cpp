@@ -30,7 +30,7 @@ void saveSunDataToFile(ExtractedSunData const& sunData, const char* fileName) {
 
 int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& yaml, const std::string& outDir) {
     bool extractSun = yaml.contains("extractSun") ? yaml["extractSun"].as_bool() : false;
-    int specularSampleCount = yaml.contains("specularSampleCount") ? yaml["specularSampleCount"].as_int() : 16;
+    int specularSampleCount = yaml.contains("specularSampleCount") ? yaml["specularSampleCount"].as_int() : 256;
     int specularLayerCount = yaml.contains("specularLayerCount") ? yaml["specularLayerCount"].as_int() : 8;
     int specularFaceSize = yaml.contains("specularFaceSize") ? yaml["specularFaceSize"].as_int() : 256;
     const std::filesystem::path inputFileName = assetPath.string().substr(0, assetPath.string().size() - std::string(".asset.yaml").size());
@@ -57,12 +57,13 @@ int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& ya
     }
 
     std::string outputFileName = std::string(outDir / inputFileName.stem()) + ".ktx2";
-    if (saveEnvironmentCubemap(imageData, outputFileName.c_str(), faceSize) != 0) {
+    CubemapMips env = createEnvironmentCubemap(imageData, faceSize);
+    if (saveEnvironmentCubemap(env, outputFileName.c_str()) != 0) {
         return -1;
     }
 
     std::string specularFileName = std::string(outDir / inputFileName.stem()) + ".specular.ktx2";
-    if (prefilterSpecularCubemapArray(imageData, specularFileName.c_str(), specularFaceSize, specularLayerCount, specularSampleCount) != 0) {
+    if (prefilterSpecularCubemapArray(env, specularFileName.c_str(), specularFaceSize, specularLayerCount, specularSampleCount) != 0) {
         return -1;
     }
 

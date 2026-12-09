@@ -2,7 +2,6 @@
 
 #include <atomic>
 #include <filesystem>
-#include <random>
 #include <thread>
 #include <tinyexr.h>
 #include <iostream>
@@ -10,6 +9,7 @@
 #include <vulkan/vulkan.h>
 #include <glm/glm.hpp>
 #include "ImageFunctions.h"
+#include "BRDF.h"
 
 enum CubemapFace {
     POSITIVE_X = 0,
@@ -50,13 +50,9 @@ void directionToEquirectangular(float x, float y, float z, float& u, float& v) {
     v = (theta + M_PI / 2.0f) / M_PI;
 }
 
-// Top-left corner: (x, y) = (0, 0)
+// uv = (-1, -1) is a top-left corner of the face looking on it from outside of the cube, u, v in [-1, 1]
 // Returns direction vector in world-space
-glm::vec3 facePointToDirection(CubemapFace face, int faceSize, int x, int y) {
-    // uv = (-1, -1) is a top-left corner of the face looking on it from outside of the cube
-    float u = (x + 0.5f) * 2 / faceSize - 1;  // [-1, 1]
-    float v = (y + 0.5f) * 2 / faceSize - 1;  // [-1, 1]
-
+glm::vec3 faceUVToDirection(CubemapFace face, float u, float v) {
     glm::vec3 dir;
 
     switch (face) {
@@ -99,6 +95,13 @@ glm::vec3 facePointToDirection(CubemapFace face, int faceSize, int x, int y) {
     dir.z /= len;
 
     return dir;
+}
+
+// Direction through the center of texel (x, y), top-left corner: (x, y) = (0, 0)
+glm::vec3 facePointToDirection(CubemapFace face, int faceSize, int x, int y) {
+    float u = (x + 0.5f) * 2 / faceSize - 1;
+    float v = (y + 0.5f) * 2 / faceSize - 1;
+    return faceUVToDirection(face, u, v);
 }
 
 // Sample image with bilinear interpolation
@@ -145,24 +148,34 @@ glm::vec3 sampleEquirectangular(ImageData const& image, glm::vec3 dir) {
     return glm::vec3(rgba[0], rgba[1], rgba[2]);
 }
 
-std::vector<float> convertEquirectangularToCubemap(ImageData const& image, int faceSize) {
+// Every texel is the average of subsamples x subsamples points of the panorama inside it.
+// A single point per texel would skip panorama pixels where the panorama is denser than the cubemap
+// (towards the poles), small bright lights there would be lost or doubled depending on where texel centers fall.
+std::vector<float> convertEquirectangularToCubemap(ImageData const& image, int faceSize, int subsamples = 4) {
     // Allocate memory for 6 faces * faceSize^2 * 3 channels (RGB)
     std::vector<float> cubemapData(6 * faceSize * faceSize * 3);
 
-    for (ktx_uint32_t faceSlice = 0; faceSlice < 6; faceSlice++) {
-        CubemapFace face = static_cast<CubemapFace>(faceSlice);
-        for (int y = 0; y < faceSize; y++) {
-            for (int x = 0; x < faceSize; x++) {
-                glm::vec3 dir = facePointToDirection(face, faceSize, x, y);
-                glm::vec3 rgb = sampleEquirectangular(image, dir);
-
-                int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
-                cubemapData[pixelIndex + 0] = rgb.r;
-                cubemapData[pixelIndex + 1] = rgb.g;
-                cubemapData[pixelIndex + 2] = rgb.b;
+    // Rows of all faces are processed in parallel
+    parallelFor(6 * faceSize, [&](int row) {
+        CubemapFace face = static_cast<CubemapFace>(row / faceSize);
+        int y = row % faceSize;
+        for (int x = 0; x < faceSize; x++) {
+            glm::vec3 rgb(0.0f);
+            for (int sy = 0; sy < subsamples; ++sy) {
+                for (int sx = 0; sx < subsamples; ++sx) {
+                    float u = (x + (sx + 0.5f) / subsamples) * 2 / faceSize - 1;
+                    float v = (y + (sy + 0.5f) / subsamples) * 2 / faceSize - 1;
+                    rgb += sampleEquirectangular(image, faceUVToDirection(face, u, v));
+                }
             }
+            rgb /= static_cast<float>(subsamples * subsamples);
+
+            int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
+            cubemapData[pixelIndex + 0] = rgb.r;
+            cubemapData[pixelIndex + 1] = rgb.g;
+            cubemapData[pixelIndex + 2] = rgb.b;
         }
-    }
+    });
 
     return cubemapData;
 }
@@ -310,97 +323,50 @@ std::vector<glm::vec3> loadSHCoeffs(const char* filename) {
     return shCoeffs;
 }
 
-glm::vec3 importanceSampleGGX(const ImageData& equirectangularImage, const glm::vec3& normal, float roughness, int sampleCount, std::mt19937& rng) {
-    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
-    glm::vec3 color(0.0f);
-    float totalWeight = 0.0f;
-
-    // Create tangent space basis
-    glm::vec3 up = abs(normal.z) < 0.999f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
-    glm::vec3 tangent = glm::normalize(glm::cross(up, normal));
-    glm::vec3 bitangent = glm::cross(normal, tangent);
-    
-    float alpha = roughness * roughness;
-    
-    for (int i = 0; i < sampleCount; ++i) {
-        // TODO: a low-discrepancy sequence would converge faster than pseudo-random numbers
-        float xi1 = uniform(rng);
-        float xi2 = uniform(rng);
-        
-        // Importance sample GGX distribution
-        float phi = 2.0f * M_PI * xi1;
-        float cosTheta = sqrt((1.0f - xi2) / (1.0f + (alpha * alpha - 1.0f) * xi2));
-        float sinTheta = sqrt(1.0f - cosTheta * cosTheta);
-        
-        // Convert to Cartesian coordinates in tangent space
-        glm::vec3 halfVector(
-            sinTheta * cos(phi),
-            sinTheta * sin(phi),
-            cosTheta
-        );
-        
-        // Transform to world space
-        glm::vec3 sampleDir = halfVector.x * tangent + halfVector.y * bitangent + halfVector.z * normal;
-        
-        // Calculate reflection direction
-        glm::vec3 lightDir = glm::normalize(2.0f * glm::dot(sampleDir, normal) * sampleDir - normal);
-
-        float NdotL = glm::max(glm::dot(normal, lightDir), 0.0f);
-        if (NdotL > 0.0f) {
-            glm::vec3 envColor = sampleEquirectangular(equirectangularImage, lightDir);
-            color += envColor * NdotL;
-            totalWeight += NdotL;
-        }
-    }
-    
-    return totalWeight > 0.0f ? color / totalWeight : glm::vec3(0.0f);
+// Solid angle of the face region from the face center to the point (u, v), u, v in [-1, 1] (up to sign)
+float cubemapAreaElement(float u, float v) {
+    return std::atan2(u * v, std::sqrt(u * u + v * v + 1.0f));
 }
 
-std::vector<float> filterCubemapForRoughness(const ImageData& equirectangularImage, int faceSize, float roughness, int sampleCount) {
-    // Allocate memory for 6 faces * faceSize^2 * 3 channels (RGB)
-    std::vector<float> cubemapData(6 * faceSize * faceSize * 3);
-    
-    // Rows of all faces are processed in parallel
-    parallelFor(6 * faceSize, [&](int row) {
-        int face = row / faceSize;
-        int y = row % faceSize;
-
-        // Seeded per row so that the result does not depend on thread scheduling
-        std::mt19937 rng(static_cast<uint32_t>(row));
-
-        for (int x = 0; x < faceSize; ++x) {
-            glm::vec3 dir = facePointToDirection(static_cast<CubemapFace>(face), faceSize, x, y);
-
-            // Apply importance sampling based on GGX/Trowbridge-Reitz distribution
-            glm::vec3 filteredColor = importanceSampleGGX(equirectangularImage, dir, roughness, sampleCount, rng);
-
-            // Store in cubemap data
-            int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
-            cubemapData[pixelIndex + 0] = filteredColor.r;
-            cubemapData[pixelIndex + 1] = filteredColor.g;
-            cubemapData[pixelIndex + 2] = filteredColor.b;
-        }
-    });
-
-    return cubemapData;
+// Solid angle of texel (x, y) of a face. Texels at face corners are about 5 times smaller than at the center.
+float cubemapTexelSolidAngle(int faceSize, int x, int y) {
+    float u0 = x * 2.0f / faceSize - 1.0f;
+    float u1 = (x + 1) * 2.0f / faceSize - 1.0f;
+    float v0 = y * 2.0f / faceSize - 1.0f;
+    float v1 = (y + 1) * 2.0f / faceSize - 1.0f;
+    return cubemapAreaElement(u1, v1) - cubemapAreaElement(u0, v1) - cubemapAreaElement(u1, v0) + cubemapAreaElement(u0, v0);
 }
 
-// Box-filters every face 2x2 -> 1.
+// Every texel of the smaller level is the average radiance over its solid angle: the 4 texels it covers
+// weighted by their solid angles, so the energy of the environment is preserved at every level.
 // Each texel of the smaller level covers exactly 4 texels of the same face, so nothing crosses face edges.
-// Differences in texel solid angles across a face are ignored.
 std::vector<float> downsampleCubemap(const std::vector<float>& src, int srcFaceSize) {
     int dstFaceSize = srcFaceSize / 2;
+    std::vector<float> weights(srcFaceSize * srcFaceSize);
+    for (int y = 0; y < srcFaceSize; ++y) {
+        for (int x = 0; x < srcFaceSize; ++x) {
+            weights[y * srcFaceSize + x] = cubemapTexelSolidAngle(srcFaceSize, x, y);
+        }
+    }
     std::vector<float> dst(6 * dstFaceSize * dstFaceSize * 3);
     for (int face = 0; face < 6; ++face) {
         for (int y = 0; y < dstFaceSize; ++y) {
             for (int x = 0; x < dstFaceSize; ++x) {
-                for (int c = 0; c < 3; ++c) {
-                    auto at = [&](int sx, int sy) {
-                        return src[((face * srcFaceSize + sy) * srcFaceSize + sx) * 3 + c];
-                    };
-                    float sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
-                    dst[((face * dstFaceSize + y) * dstFaceSize + x) * 3 + c] = sum * 0.25f;
+                glm::vec3 sum(0.0f);
+                float totalWeight = 0.0f;
+                for (int sy = 2 * y; sy < 2 * y + 2; ++sy) {
+                    for (int sx = 2 * x; sx < 2 * x + 2; ++sx) {
+                        const float* p = &src[((face * srcFaceSize + sy) * srcFaceSize + sx) * 3];
+                        float w = weights[sy * srcFaceSize + sx];
+                        sum += w * glm::vec3(p[0], p[1], p[2]);
+                        totalWeight += w;
+                    }
                 }
+                glm::vec3 average = sum / totalWeight;
+                float* d = &dst[((face * dstFaceSize + y) * dstFaceSize + x) * 3];
+                d[0] = average.r;
+                d[1] = average.g;
+                d[2] = average.b;
             }
         }
     }
@@ -493,21 +459,143 @@ int saveCubemapsToKtx2(const std::vector<std::vector<std::vector<float>>>& layer
     return 0;
 }
 
-// Original radiance as a cubemap with a box-filtered mip chain.
-// Used for the background and as roughness 0 of specular reflections.
-int saveEnvironmentCubemap(const ImageData& panorama, const char* outputFileName, int faceSize) {
-    auto mips = buildCubemapMipChain(convertEquirectangularToCubemap(panorama, faceSize), faceSize);
-    return saveCubemapsToKtx2({mips}, outputFileName, faceSize, false);
+// Original radiance as a cubemap: level 0 is the panorama resampled to faceSize, then box-filtered mips down to 1x1.
+// Used for the background, as roughness 0 of specular reflections and as the source for prefiltering.
+struct CubemapMips {
+    int faceSize; // of level 0
+    std::vector<std::vector<float>> levels; // RGB data of 6 faces per mip level
+};
+
+CubemapMips createEnvironmentCubemap(const ImageData& panorama, int faceSize) {
+    return {faceSize, buildCubemapMipChain(convertEquirectangularToCubemap(panorama, faceSize), faceSize)};
+}
+
+int saveEnvironmentCubemap(const CubemapMips& env, const char* outputFileName) {
+    return saveCubemapsToKtx2({env.levels}, outputFileName, env.faceSize, false);
+}
+
+// Inverse of facePointToDirection: face and face coordinates u, v in [-1, 1]
+void directionToFacePoint(glm::vec3 dir, int& face, float& u, float& v) {
+    glm::vec3 a = glm::abs(dir);
+    if (a.x >= a.y && a.x >= a.z) {
+        face = dir.x > 0 ? POSITIVE_X : NEGATIVE_X;
+        u = (dir.x > 0 ? -dir.z : dir.z) / a.x;
+        v = -dir.y / a.x;
+    } else if (a.y >= a.z) {
+        face = dir.y > 0 ? POSITIVE_Y : NEGATIVE_Y;
+        u = dir.x / a.y;
+        v = (dir.y > 0 ? dir.z : -dir.z) / a.y;
+    } else {
+        face = dir.z > 0 ? POSITIVE_Z : NEGATIVE_Z;
+        u = (dir.z > 0 ? dir.x : -dir.x) / a.z;
+        v = -dir.y / a.z;
+    }
+}
+
+// Bilinear within one face, clamped at face edges
+glm::vec3 sampleCubemapFace(const std::vector<float>& level, int faceSize, int face, float u, float v) {
+    float x = glm::clamp((u + 1.0f) * 0.5f * faceSize - 0.5f, 0.0f, faceSize - 1.0f);
+    float y = glm::clamp((v + 1.0f) * 0.5f * faceSize - 0.5f, 0.0f, faceSize - 1.0f);
+    int x0 = static_cast<int>(x);
+    int y0 = static_cast<int>(y);
+    int x1 = std::min(x0 + 1, faceSize - 1);
+    int y1 = std::min(y0 + 1, faceSize - 1);
+    float fx = x - x0;
+    float fy = y - y0;
+    auto at = [&](int tx, int ty) {
+        const float* p = &level[((face * faceSize + ty) * faceSize + tx) * 3];
+        return glm::vec3(p[0], p[1], p[2]);
+    };
+    return glm::mix(glm::mix(at(x0, y0), at(x1, y0), fx), glm::mix(at(x0, y1), at(x1, y1), fx), fy);
+}
+
+// Trilinear: bilinear within a face, linear between mip levels
+glm::vec3 sampleCubemapLod(const CubemapMips& env, glm::vec3 dir, float lod) {
+    int face;
+    float u, v;
+    directionToFacePoint(dir, face, u, v);
+    int maxLevel = static_cast<int>(env.levels.size()) - 1;
+    lod = glm::clamp(lod, 0.0f, static_cast<float>(maxLevel));
+    int level0 = static_cast<int>(lod);
+    int level1 = std::min(level0 + 1, maxLevel);
+    float t = lod - level0;
+    glm::vec3 color0 = sampleCubemapFace(env.levels[level0], std::max(env.faceSize >> level0, 1), face, u, v);
+    if (t == 0.0f) return color0;
+    glm::vec3 color1 = sampleCubemapFace(env.levels[level1], std::max(env.faceSize >> level1, 1), face, u, v);
+    return glm::mix(color0, color1, t);
+}
+
+// Environment radiance convolved with the GGX lobe around `normal`, assuming view = normal = reflection direction.
+// Monte Carlo with importance sampling: directions L are distributed like the lobe, weighted by NdotL.
+// Filtered importance sampling (Krivanek and Colbert 2008, GPU Gems 3 chapter 20): sample k stands for
+// the solid angle 1 / (sampleCount * pdf(L_k)) of the sphere, so it reads the environment averaged over
+// about that solid angle (a mip level) instead of a single point. Bright small lights are then spread over
+// the area between neighbouring samples instead of being hit or missed by single samples.
+glm::vec3 prefilterGGX(const CubemapMips& env, glm::vec3 normal, float roughness, int sampleCount) {
+    glm::vec3 up = std::abs(normal.z) < 0.999f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+    glm::vec3 tangent = glm::normalize(glm::cross(up, normal));
+    glm::vec3 bitangent = glm::cross(normal, tangent);
+
+    float alpha = roughness * roughness;
+    float alpha2 = alpha * alpha;
+    // Average solid angle of a texel of level 0
+    float texelSolidAngle = 4.0f * M_PI / (6.0f * env.faceSize * env.faceSize);
+
+    glm::vec3 color(0.0f);
+    float totalWeight = 0.0f;
+    for (int i = 0; i < sampleCount; ++i) {
+        // Low-discrepancy sequence: the points cover the unit square evenly, unlike random numbers which clump and leave holes
+        auto [xi1, xi2] = hammersley(i, sampleCount);
+
+        // Half vector distributed by the GGX NDF D(H) * NdotH
+        float phi = 2.0f * M_PI * xi1;
+        float cosTheta = std::sqrt((1.0f - xi2) / (1.0f + (alpha2 - 1.0f) * xi2));
+        float sinTheta = std::sqrt(1.0f - cosTheta * cosTheta);
+        glm::vec3 H = sinTheta * std::cos(phi) * tangent + sinTheta * std::sin(phi) * bitangent + cosTheta * normal;
+        glm::vec3 L = glm::normalize(2.0f * glm::dot(normal, H) * H - normal);
+
+        float NdotL = glm::dot(normal, L);
+        if (NdotL <= 0.0f) continue;
+
+        // pdf(L) = D(H) * NdotH / (4 * VdotH), and with V = N: NdotH = VdotH, so pdf(L) = D(H) / 4
+        float d = cosTheta * cosTheta * (alpha2 - 1.0f) + 1.0f;
+        float D = alpha2 / (M_PI * d * d);
+        float sampleSolidAngle = 4.0f / (sampleCount * D);
+        // A texel of mip level k covers 4^k texels of level 0
+        float lod = 0.5f * std::log2(sampleSolidAngle / texelSolidAngle);
+
+        color += sampleCubemapLod(env, L, lod) * NdotL;
+        totalWeight += NdotL;
+    }
+    return totalWeight > 0.0f ? color / totalWeight : glm::vec3(0.0f);
+}
+
+std::vector<float> filterCubemapForRoughness(const CubemapMips& env, int faceSize, float roughness, int sampleCount) {
+    std::vector<float> cubemapData(6 * faceSize * faceSize * 3);
+    // Rows of all faces are processed in parallel
+    parallelFor(6 * faceSize, [&](int row) {
+        int face = row / faceSize;
+        int y = row % faceSize;
+        for (int x = 0; x < faceSize; ++x) {
+            glm::vec3 dir = facePointToDirection(static_cast<CubemapFace>(face), faceSize, x, y);
+            glm::vec3 filteredColor = prefilterGGX(env, dir, roughness, sampleCount);
+            int pixelIndex = (face * faceSize * faceSize + y * faceSize + x) * 3;
+            cubemapData[pixelIndex + 0] = filteredColor.r;
+            cubemapData[pixelIndex + 1] = filteredColor.g;
+            cubemapData[pixelIndex + 2] = filteredColor.b;
+        }
+    });
+    return cubemapData;
 }
 
 // Cubemap array: layer i holds the environment prefiltered with GGX for roughness (i + 1) / layerCount.
 // Every layer has its own box-filtered mip chain, so mip levels stay mip levels: the hardware selects them
 // by the pixel footprint and can filter anisotropically, while roughness is selected by the layer index.
-int prefilterSpecularCubemapArray(const ImageData& panorama, const char* outputFileName, int faceSize, int layerCount, int sampleCount) {
+int prefilterSpecularCubemapArray(const CubemapMips& env, const char* outputFileName, int faceSize, int layerCount, int sampleCount) {
     std::vector<std::vector<std::vector<float>>> layers;
     for (int layer = 0; layer < layerCount; ++layer) {
         float roughness = static_cast<float>(layer + 1) / static_cast<float>(layerCount);
-        std::vector<float> filtered = filterCubemapForRoughness(panorama, faceSize, roughness, sampleCount);
+        std::vector<float> filtered = filterCubemapForRoughness(env, faceSize, roughness, sampleCount);
         layers.push_back(buildCubemapMipChain(std::move(filtered), faceSize));
     }
     return saveCubemapsToKtx2(layers, outputFileName, faceSize, true);
