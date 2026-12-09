@@ -25,7 +25,7 @@ void saveSunDataToFile(ExtractedSunData const& sunData, const char* fileName) {
     ofs << sunData.radiance.b << "]";
     ofs << std::endl;
 
-    ofs << "solidAngle: " << sunData.solidAngle;
+    ofs << "solidAngle: " << std::scientific << sunData.solidAngle;
 }
 
 int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& yaml, const std::string& outDir) {
@@ -46,8 +46,12 @@ int processEnvmap(const std::filesystem::path& assetPath, fkyaml::node const& ya
     }
 
     if (extractSun) {
-        float sunSolidAngle = yaml["sunSolidAngle"].as_float();
-        ExtractedSunData sunData = extractSunFromEquirectangularPanorama(imageData, sunSolidAngle);
+        // Angular radius of the Sun seen from the Earth, degrees
+        float sunRadius = yaml.contains("sunRadius") ? yaml["sunRadius"].as_float() : 0.267f;
+        // Radius around the sun cut out of the panorama, degrees: the disk of the sun blurred by the camera
+        float sunExtractionRadius = yaml.contains("sunExtractionRadius") ? yaml["sunExtractionRadius"].as_float() : 0.5f;
+        float sunSolidAngle = 2 * M_PI * (1 - std::cos(glm::radians(sunRadius)));
+        ExtractedSunData sunData = extractSunFromEquirectangularPanorama(imageData, sunSolidAngle, glm::radians(sunExtractionRadius));
         if (sunData.error) {
             std::cout << "Failed to extract sun: " << sunData.error << std::endl;
             return -1;

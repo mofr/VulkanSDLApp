@@ -112,15 +112,10 @@ private:
     int cx, cy, rx, ry;
 };
 
-constexpr float solidAngleToAngularRadius(float omega) {
-    return std::acos(1.0 - omega / (2.0 * M_PI));
-}
-
-// Texels of an equirectangular image within a disk of the given solid angle around texel (cx, cy).
+// Texels of an equirectangular image within angularRadius (radians) around texel (cx, cy).
 // A texel spans 2π / width of longitude, which is an arc of 2π / width * cos(latitude) on the sphere,
 // so the disk is an ellipse stretched along x away from the equator (approximately, for small disks).
-CircleRangeEllipse equirectangularCircle(int cx, int cy, int imageWidth, int imageHeight, float solidAngle) {
-    float angularRadius = solidAngleToAngularRadius(solidAngle);
+CircleRangeEllipse equirectangularCircle(int cx, int cy, int imageWidth, int imageHeight, float angularRadius) {
     float latitude = ((cy + 0.5f) / imageHeight - 0.5f) * M_PI;
     float rx = imageWidth * (angularRadius / (2 * M_PI)) / std::cos(latitude);
     float ry = imageHeight * (angularRadius / M_PI);

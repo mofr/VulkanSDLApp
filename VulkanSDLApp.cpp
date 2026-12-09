@@ -470,7 +470,8 @@ int main() {
         .physicalDevice = vulkanContext.physicalDevice,
         .device = vulkanContext.device,
         .preferredSurfaceFormats = preferredSurfaceFormats,
-        .renderInFormat = VK_FORMAT_R16G16B16A16_SFLOAT,
+        // fp32: the radiance of the sun (~1e5) does not fit into fp16 (max 65504)
+        .renderInFormat = VK_FORMAT_R32G32B32A32_SFLOAT,
         .graphicsQueue = vulkanContext.graphicsQueue,
         .presentQueue = vulkanContext.graphicsQueue,
         .graphicsQueueFamilyIndex = vulkanContext.graphicsQueueFamilyIndex,
