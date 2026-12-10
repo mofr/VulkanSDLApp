@@ -25,6 +25,8 @@ struct RenderingConfig {
     bool resolveAfterTonemapping = true;
     // Rendered pixels per displayed pixel along each axis: above 1 supersampling, below 1 upscaling
     float renderScale = 1.0f;
+    // Pixel filter in displayed pixels: 0 = box over the pixel, else Blackman-Harris of this radius
+    float pixelFilterRadius = 1.0f;
     bool useMipMaps = true;
     int environmentIndex = 0;
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
@@ -190,6 +192,8 @@ bool renderingConfigGui(
     if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1.0f) {
         changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
     }
+    changed |= ImGui::SliderFloat("Pixel filter radius", &config.pixelFilterRadius, 0.0f, 2.0f,
+        config.pixelFilterRadius > 0.0f ? "Blackman-Harris %.2f px" : "box");
     {
         if (ImGui::BeginCombo("Environment", options.environments[config.environmentIndex])) {
             for (size_t i = 0; i < options.environments.size(); ++i) {

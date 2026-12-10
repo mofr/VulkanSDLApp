@@ -162,7 +162,8 @@ public:
             m_bloomOnly,
             outputHeadroom(),
             m_resolveAfterTonemapping,
-            m_renderScale
+            m_renderScale,
+            m_filterRadius
         );
     }
 
@@ -273,9 +274,11 @@ public:
         m_displayHeadroom = displayHeadroom;
     }
 
-    // With MSAA: average the samples after tonemapping, or average the radiance
-    void setResolveParameters(bool afterTonemapping) {
+    // With MSAA or supersampling: average the samples after tonemapping, or average the radiance.
+    // filterRadius: pixel filter in displayed pixels, 0 = box over the pixel, else Blackman-Harris of this radius
+    void setResolveParameters(bool afterTonemapping, float filterRadius) {
         m_resolveAfterTonemapping = afterTonemapping;
+        m_filterRadius = filterRadius;
     }
 
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
@@ -681,6 +684,7 @@ private:
     float m_displayHeadroom = 1.0f;
     bool m_resolveAfterTonemapping = true;
     float m_renderScale = 1.0f;
+    float m_filterRadius = 0.0f;
 
     // Only a floating point swapchain image holds values above SDR white
     float outputHeadroom() const {
