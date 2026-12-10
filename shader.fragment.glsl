@@ -14,12 +14,6 @@ layout(location = 2) in vec3 fragColor;
 layout(location = 3) INTERPOLATION in vec2 fragUV;
 layout(location = 4) in vec3 cameraPos;
 layout(location = 5) INTERPOLATION in vec4 clipPosition; // debug only
-// Linear in screen space: interpolated at the pixel center, only their derivatives are used (see perspectiveDerivative)
-layout(location = 6) noperspective in vec4 normalOverW; // xyz = normal / w, w = 1 / w
-layout(location = 7) noperspective in vec3 positionOverW;
-layout(location = 8) noperspective in vec2 uvOverW;
-// 1 / w at the shading point, inside the triangle
-layout(location = 9) noperspective INTERPOLATION in float invW;
 
 layout(location = 0) out vec4 outColor;
 
@@ -121,72 +115,32 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
 // Roughness axis: env is roughness 0 (original radiance), envSpecular layer i is GGX-prefiltered roughness (i + 1) / layerCount,
 // neighbouring roughness levels are blended linearly.
 // Pixel footprint axis: every texture has its own box-filtered mip chain, so the hardware selects the mip level
-// and filters anisotropically from the screen-space derivatives of R.
-vec3 sampleSpecularEnvironment(vec3 R, vec3 dRdx, vec3 dRdy, float roughness) {
+// and filters anisotropically from the implicit derivatives of R.
+vec3 sampleSpecularEnvironment(vec3 R, float roughness) {
     float layerCount = float(textureSize(envSpecular, 0).z);
     float level = clamp(roughness, 0.0, 1.0) * layerCount; // 0 = env, k = envSpecular layer k - 1
     float lowLevel = min(floor(level), layerCount - 1.0);
     float t = level - lowLevel;
 
-    vec3 original = textureGrad(env, R, dRdx, dRdy).rgb;
-    vec3 lowLayer = textureGrad(envSpecular, vec4(R, max(lowLevel - 1.0, 0.0)), dRdx, dRdy).rgb;
-    vec3 highLayer = textureGrad(envSpecular, vec4(R, lowLevel), dRdx, dRdy).rgb;
+    // All textures are sampled unconditionally: implicit derivatives require uniform control flow
+    vec3 original = texture(env, R).rgb;
+    vec3 lowLayer = texture(envSpecular, vec4(R, max(lowLevel - 1.0, 0.0))).rgb;
+    vec3 highLayer = texture(envSpecular, vec4(R, lowLevel)).rgb;
     vec3 low = lowLevel == 0.0 ? original : lowLayer;
     return mix(low, highLayer, t);
 }
 
-// Exact screen-space derivative of a perspective-correct attribute a at the shading point.
-//
-// The hardware derivatives (dFdx, dFdy, implicit texture LOD) are differences between the pixels of a 2x2 quad.
-// On a silhouette the neighbours are helper invocations outside the triangle, which extrapolate a = (a/w) / (1/w).
-// 1/w is zero on the vanishing line of the triangle's plane, and for a triangle seen almost edge-on that line is
-// within a pixel of it: the neighbours divide by ~0 and get infinite or NaN attributes, and so does the LOD.
-// a/w and 1/w are linear in screen space, so their differences are exact and finite anywhere, and the quotient rule
-// gives the derivative at the shading point, inside the triangle:  da = (d(a/w) - a d(1/w)) / (1/w)
-vec3 perspectiveDerivative(vec3 value, vec3 dValueOverW, float dInvW) {
-    return (dValueOverW - value * dInvW) / invW;
-}
-
-// Derivative of normalize(v) from the derivative of v
-vec3 normalizeDerivative(vec3 v, vec3 dv) {
-    float len = length(v);
-    vec3 n = v / len;
-    return (dv - n * dot(n, dv)) / len;
-}
-
-bool nonFinite(vec3 v) {
-    // Exponent bits all set: infinity or NaN (integer test, immune to fast-math assumptions)
-    uvec3 exponent = floatBitsToUint(v) & 0x7F800000u;
-    return any(equal(exponent, uvec3(0x7F800000u)));
-}
-
 void main() {
-    float dInvWdx = dFdx(normalOverW.w);
-    float dInvWdy = dFdy(normalOverW.w);
-
-    vec2 dUVdx = perspectiveDerivative(vec3(fragUV, 0.0), vec3(dFdx(uvOverW), 0.0), dInvWdx).xy;
-    vec2 dUVdy = perspectiveDerivative(vec3(fragUV, 0.0), vec3(dFdy(uvOverW), 0.0), dInvWdy).xy;
-    vec3 baseColor = textureGrad(baseColorTexture, fragUV, dUVdx, dUVdy).rgb * baseColorFactor;
-    float roughness = textureGrad(roughnessTexture, fragUV, dUVdx, dUVdy).r * roughnessFactor;
+    vec3 baseColor = texture(baseColorTexture, fragUV).rgb * baseColorFactor;
+    float roughness = texture(roughnessTexture, fragUV).r * roughnessFactor;
     float metallic = metallicFactor;
 
     vec3 F0 = mix(vec3(0.04), baseColor, metallic);
     vec3 albedo = baseColor * (1.0 - metallic);
 
     vec3 N = normalize(fragNormal);
-    vec3 dNdx = normalizeDerivative(fragNormal, perspectiveDerivative(fragNormal, dFdx(normalOverW.xyz), dInvWdx));
-    vec3 dNdy = normalizeDerivative(fragNormal, perspectiveDerivative(fragNormal, dFdy(normalOverW.xyz), dInvWdy));
-
-    vec3 toCamera = cameraPos - fragPosition;
-    vec3 V = normalize(toCamera);
-    vec3 dVdx = normalizeDerivative(toCamera, -perspectiveDerivative(fragPosition, dFdx(positionOverW), dInvWdx));
-    vec3 dVdy = normalizeDerivative(toCamera, -perspectiveDerivative(fragPosition, dFdy(positionOverW), dInvWdy));
-
-    // R = 2 (N.V) N - V
+    vec3 V = normalize(cameraPos - fragPosition);
     vec3 R = reflect(-V, N);
-    vec3 dRdx = 2.0 * (dot(dNdx, V) + dot(N, dVdx)) * N + 2.0 * dot(N, V) * dNdx - dVdx;
-    vec3 dRdy = 2.0 * (dot(dNdy, V) + dot(N, dVdy)) * N + 2.0 * dot(N, V) * dNdy - dVdy;
-
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
 
     vec3 result = vec3(0);
@@ -220,11 +174,11 @@ void main() {
         // Split sum: the LUT integrates the lobe with Schlick's Fresnel F = F0 (1 - Fc) + Fc split into
         // A = integral of (1 - Fc) and B = integral of Fc, so the directional albedo of the lobe is F0 * A + B.
         // The Fresnel of the view angle is already inside the integral: multiplying A by it counts the grazing increase twice
-        vec2 dfg = textureLod(dfgLut, vec2(sqrt(NdotV), roughness), 0.0).rg;
+        vec2 dfg = texture(dfgLut, vec2(sqrt(NdotV), roughness)).rg;
         vec3 specularAlbedo = F0 * dfg.x + dfg.y;
 
         // Specular component
-        vec3 envColor = sampleSpecularEnvironment(R, dRdx, dRdy, roughness);
+        vec3 envColor = sampleSpecularEnvironment(R, roughness);
         result += envColor * specularAlbedo;
 
         // Diffuse component: the energy not reflected by the specular lobe enters the surface
@@ -249,13 +203,10 @@ void main() {
         vec2 ndc = clipPosition.xy / clipPosition.w;
         result = vec3(step(0.5, fract(dot(ndc, vec2(0.8, 0.6)) * 2000.0)));
     } else if (debugView == 4) {
-        // Mip level of the environment along the longer derivative of R: black is the full resolution,
-        // white the coarsest level (the average of a whole cube face). A cube face spans [-1, 1], so near its center
-        // one radian is half a face. Red: the hardware differences of R across the 2x2 quad are infinite or NaN
-        float maxLevel = float(textureQueryLevels(env) - 1);
-        float footprint = max(length(dRdx), length(dRdy)) * 0.5 * float(textureSize(env, 0).x);
-        float lod = clamp(log2(max(footprint, 1e-6)), 0.0, maxLevel);
-        result = nonFinite(dFdx(R)) || nonFinite(dFdy(R)) ? vec3(1.0, 0.0, 0.0) : vec3(lod / maxLevel);
+        // Mip level of the environment the hardware selects from the implicit derivatives of R (differences across the 2x2 quad):
+        // black is the full resolution, white the coarsest level (the average of a whole cube face)
+        float lod = textureQueryLod(env, R).x;
+        result = vec3(lod / float(textureQueryLevels(env) - 1));
     }
 
     outColor = vec4(result, 1.0);

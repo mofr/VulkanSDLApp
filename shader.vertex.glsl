@@ -11,12 +11,6 @@ layout(location = 2) out vec3 fragColor;
 layout(location = 3) out vec2 fragUV;
 layout(location = 4) out vec3 cameraPos;
 layout(location = 5) out vec4 clipPosition;
-// Attributes divided by the clip w and 1/w itself, interpolated linearly in screen space (noperspective):
-// the fragment shader takes their exact derivatives to differentiate the perspective-correct attributes
-layout(location = 6) noperspective out vec4 normalOverW; // xyz = normal / w, w = 1 / w
-layout(location = 7) noperspective out vec3 positionOverW;
-layout(location = 8) noperspective out vec2 uvOverW;
-layout(location = 9) noperspective out float invW;
 
 layout(set = 0, binding = 0) uniform ViewProjection {
     mat4 view;
@@ -36,9 +30,4 @@ void main() {
 
     gl_Position = projection * view * vec4(fragPosition, 1.0); // Clip space position
     clipPosition = gl_Position;
-
-    invW = 1.0 / gl_Position.w;
-    normalOverW = vec4(fragNormal * invW, invW);
-    positionOverW = fragPosition * invW;
-    uvOverW = fragUV * invW;
 }
