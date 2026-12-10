@@ -45,15 +45,20 @@ float schlickFresnel(float u) {
     return std::pow(1.0f - u, 5.0f);
 }
 
-// Smith's visibility function with GGX distribution
-float geometrySchlickGGX(float NdotV, float roughness) {
-    float a = roughness;
-    float k = (a * a) / 8.0f;
-    return NdotV / (NdotV * (1.0f - k) + k);
+// Smith's Lambda for GGX: Lambda(theta) = (sqrt(1 + alpha^2 tan^2(theta)) - 1) / 2, alpha = roughness^2
+float smithLambdaGGX(float cosTheta, float alpha) {
+    float cos2 = cosTheta * cosTheta;
+    float tan2 = (1.0f - cos2) / cos2;
+    return 0.5f * (std::sqrt(1.0f + alpha * alpha * tan2) - 1.0f);
 }
 
+// Height-correlated Smith masking-shadowing for GGX (Heitz 2014): G2 = 1 / (1 + Lambda(V) + Lambda(L)).
+// Exact for the GGX microsurface, so the directional albedo of the lobe never exceeds 1:
+// Schlick's approximation with too small k = roughness^2 / 8 masked too little at grazing angles
+// and reflected up to 3.6 times the incoming light there
 float geometrySmith(float NdotV, float NdotL, float roughness) {
-    return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+    float alpha = roughness * roughness;
+    return 1.0f / (1.0f + smithLambdaGGX(NdotV, alpha) + smithLambdaGGX(NdotL, alpha));
 }
 
 // Calculate the BRDF scale and bias for a specific roughness and NdotV
