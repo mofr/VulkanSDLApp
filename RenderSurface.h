@@ -365,13 +365,17 @@ private:
         if (m_multisampledColorImageView) {
             vkDestroyImageView(m_device, m_multisampledColorImageView, nullptr);
             vkDestroyImage(m_device, m_multisampledColorImage, nullptr);
+            vkFreeMemory(m_device, m_multisampledColorImageMemory, nullptr);
             m_multisampledColorImageView = nullptr;
             m_multisampledColorImage = nullptr;
+            m_multisampledColorImageMemory = nullptr;
         }
         vkDestroyImageView(m_device, m_depthImageView, nullptr);
         vkDestroyImage(m_device, m_depthImage, nullptr);
+        vkFreeMemory(m_device, m_depthImageMemory, nullptr);
         vkDestroyImageView(m_device, m_colorImageView, nullptr);
         vkDestroyImage(m_device, m_colorImage, nullptr);
+        vkFreeMemory(m_device, m_colorImageMemory, nullptr);
     }
 
     void createRenderPass() {
@@ -679,9 +683,9 @@ private:
     
     // MSAA resources
     VkSampleCountFlagBits m_msaaSamples;
-    VkImage m_multisampledColorImage;
-    VkDeviceMemory m_multisampledColorImageMemory;
-    VkImageView m_multisampledColorImageView;
+    VkImage m_multisampledColorImage = VK_NULL_HANDLE;
+    VkDeviceMemory m_multisampledColorImageMemory = VK_NULL_HANDLE;
+    VkImageView m_multisampledColorImageView = VK_NULL_HANDLE;
     
     // Framebuffers
     uint32_t m_framesInFlight;
