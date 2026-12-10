@@ -115,17 +115,16 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
 // Roughness axis: env is roughness 0 (original radiance), envSpecular layer i is GGX-prefiltered roughness (i + 1) / layerCount,
 // neighbouring roughness levels are blended linearly.
 // Pixel footprint axis: every texture has its own box-filtered mip chain, so the hardware selects the mip level
-// and filters anisotropically from the implicit derivatives of R.
-vec3 sampleSpecularEnvironment(vec3 R, float roughness) {
+// and filters anisotropically from the derivatives of R (the footprint of the pixel in reflected directions).
+vec3 sampleSpecularEnvironment(vec3 R, vec3 dRdx, vec3 dRdy, float roughness) {
     float layerCount = float(textureSize(envSpecular, 0).z);
     float level = clamp(roughness, 0.0, 1.0) * layerCount; // 0 = env, k = envSpecular layer k - 1
     float lowLevel = min(floor(level), layerCount - 1.0);
     float t = level - lowLevel;
 
-    // All textures are sampled unconditionally: implicit derivatives require uniform control flow
-    vec3 original = texture(env, R).rgb;
-    vec3 lowLayer = texture(envSpecular, vec4(R, max(lowLevel - 1.0, 0.0))).rgb;
-    vec3 highLayer = texture(envSpecular, vec4(R, lowLevel)).rgb;
+    vec3 original = textureGrad(env, R, dRdx, dRdy).rgb;
+    vec3 lowLayer = textureGrad(envSpecular, vec4(R, max(lowLevel - 1.0, 0.0)), dRdx, dRdy).rgb;
+    vec3 highLayer = textureGrad(envSpecular, vec4(R, lowLevel), dRdx, dRdy).rgb;
     vec3 low = lowLevel == 0.0 ? original : lowLayer;
     return mix(low, highLayer, t);
 }
@@ -153,6 +152,19 @@ void main() {
 
     vec3 R = reflect(-V, N);
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
+
+    // Footprint of the pixel in reflected directions. Towards a silhouette the normal turns faster and faster,
+    // the derivatives of R grow without bound, and a filter centered on R reaches past -V, into directions the object
+    // itself hides from the viewer (bright dots and a dark line along silhouettes, from what is behind it).
+    // R = (1 - 2 (N.V)^2) (-V) + 2 (N.V) N_perp lies 2 asin(N.V) away from -V, and the visible points of a smooth surface
+    // (N.V >= 0) reflect on that side of -V only: the footprint is limited to this angular distance
+    vec3 dRdx = dFdx(R);
+    vec3 dRdy = dFdy(R);
+    float silhouetteDistance = 2.0 * asin(clamp(dot(N, V), 0.0, 1.0));
+    float footprint = max(length(dRdx), length(dRdy));
+    float footprintScale = min(1.0, silhouetteDistance / max(footprint, 1e-8));
+    dRdx *= footprintScale;
+    dRdy *= footprintScale;
 
     vec3 result = vec3(0);
 
@@ -189,7 +201,7 @@ void main() {
         vec3 specularAlbedo = F0 * dfg.x + dfg.y;
 
         // Specular component
-        vec3 envColor = sampleSpecularEnvironment(R, roughness);
+        vec3 envColor = sampleSpecularEnvironment(R, dRdx, dRdy, roughness);
         result += envColor * specularAlbedo;
 
         // Diffuse component: the energy not reflected by the specular lobe enters the surface
@@ -213,10 +225,12 @@ void main() {
         vec2 ndc = clipPosition.xy / clipPosition.w;
         result = vec3(step(0.5, fract(dot(ndc, vec2(0.8, 0.6)) * 2000.0)));
     } else if (debugView == 4) {
-        // Mip level of the environment the hardware selects from the implicit derivatives of R (differences across the 2x2 quad):
-        // black is the full resolution, white the coarsest level (the average of a whole cube face)
-        float lod = textureQueryLod(env, R).x;
-        result = vec3(lod / float(textureQueryLevels(env) - 1));
+        // Mip level of the environment along the longer derivative of R (as trilinear filtering selects it):
+        // black is the full resolution, white the coarsest level (the average of a whole cube face).
+        // A cube face spans [-1, 1], so near its center one radian is half a face
+        float maxLevel = float(textureQueryLevels(env) - 1);
+        float texels = max(length(dRdx), length(dRdy)) * 0.5 * float(textureSize(env, 0).x);
+        result = vec3(clamp(log2(max(texels, 1e-6)), 0.0, maxLevel) / maxLevel);
     }
 
     outColor = vec4(result, 1.0);
