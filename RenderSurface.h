@@ -169,9 +169,7 @@ public:
             m_bloomFraction,
             m_bloomOnly,
             outputHeadroom(),
-            m_resolveAfterTonemapping,
-            m_renderScale,
-            m_filterRadius
+            m_resolveAfterTonemapping
         );
     }
 
@@ -230,8 +228,8 @@ public:
     VkExtent2D getRenderExtent() const {
         VkExtent2D extent = m_swapchain->getExtent();
         return {
-            std::max(1u, static_cast<uint32_t>(extent.width * m_renderScale + 0.5f)),
-            std::max(1u, static_cast<uint32_t>(extent.height * m_renderScale + 0.5f)),
+            extent.width * m_renderScale,
+            extent.height * m_renderScale,
         };
     }
     VkSurfaceFormatKHR getFormat() const { return m_swapchain->getFormat(); }
@@ -261,9 +259,8 @@ public:
         recreateSwapchain();
     }
 
-    // Rendered pixels per displayed pixel along each axis: above 1 the tonemapping averages blocks (supersampling),
-    // below 1 it upscales
-    void setRenderScale(float scale) {
+    // Rendered pixels per displayed pixel along each axis: above 1 the resolve filters blocks (supersampling)
+    void setRenderScale(uint32_t scale) {
         if (scale == m_renderScale) return;
         m_renderScale = scale;
         recreateSwapchain();
@@ -287,7 +284,10 @@ public:
     // filterRadius: pixel filter in displayed pixels, 0 = box over the pixel, else Blackman-Harris of this radius
     void setResolveParameters(bool afterTonemapping, float filterRadius) {
         m_resolveAfterTonemapping = afterTonemapping;
+        if (filterRadius == m_filterRadius) return;
         m_filterRadius = filterRadius;
+        vkDeviceWaitIdle(m_device);
+        m_tonemapper->setPixelFilter(filterRadius);
     }
 
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
@@ -419,7 +419,12 @@ private:
         float renderedPixelsPerWindowPixel = float(renderExtent.height) / float(std::max(windowHeight, 1));
         uint32_t bloomFirstLevel = static_cast<uint32_t>(std::max(0.0f, std::round(std::log2(renderedPixelsPerWindowPixel))));
         m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, renderExtent, m_colorImageFormat, m_colorImageView, bloomFirstLevel);
-        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(), m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE);
+        m_tonemapper = std::make_unique<Tonemapper>(
+            m_physicalDevice, m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout,
+            m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(),
+            m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE, static_cast<uint32_t>(m_msaaSamples),
+            m_renderScale, m_filterRadius
+        );
     }
 
     // Renders linear radiance into m_colorImage (resolving MSAA), leaves it ready for sampling
@@ -693,7 +698,7 @@ private:
     float m_reinhardWhitePoint = 1.0f;
     float m_displayHeadroom = 1.0f;
     bool m_resolveAfterTonemapping = true;
-    float m_renderScale = 1.0f;
+    uint32_t m_renderScale = 1;
     float m_filterRadius = 0.0f;
 
     // Only a floating point swapchain image holds values above SDR white

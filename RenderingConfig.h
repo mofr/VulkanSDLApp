@@ -23,8 +23,8 @@ struct RenderingConfig {
     bool sampleShading = false;
     // Average MSAA samples after tonemapping (what the display shows) instead of the radiance
     bool resolveAfterTonemapping = true;
-    // Rendered pixels per displayed pixel along each axis: above 1 supersampling, below 1 upscaling
-    float renderScale = 1.0f;
+    // Rendered pixels per displayed pixel along each axis: above 1 supersampling
+    uint32_t renderScale = 1;
     // Pixel filter in displayed pixels: 0 = box over the pixel, else Blackman-Harris of this radius
     float pixelFilterRadius = 1.0f;
     bool useMipMaps = true;
@@ -174,22 +174,16 @@ bool renderingConfigGui(
         }
     }
     {
-        // Supersampling by rendering more pixels: the tonemapping pass averages a block of them per displayed pixel
-        static const std::array labels = { "0.5x", "1x", "2x", "3x", "4x" };
-        static const std::array values = { 0.5f, 1.0f, 2.0f, 3.0f, 4.0f };
-        int count = values.size();
-        int elem = 1;
-        for (int i = 0; i < count; ++i) {
-            if (config.renderScale == values[i]) elem = i;
-        }
-        if (ImGui::SliderInt("Render scale", &elem, 0, count - 1, labels[elem])) {
+        // Supersampling by rendering more pixels: the resolve filters a block of them per displayed pixel
+        int scale = static_cast<int>(config.renderScale);
+        if (ImGui::SliderInt("Render scale", &scale, 1, 4, "%dx")) {
             changed = true;
-            config.renderScale = values[elem];
+            config.renderScale = static_cast<uint32_t>(scale);
         }
-        float samplesPerPixel = std::max(1.0f, config.renderScale * config.renderScale) * static_cast<float>(config.msaaSamples);
-        ImGui::TextDisabled("rendering %ux%u, %g samples per pixel", options.renderExtent.width, options.renderExtent.height, samplesPerPixel);
+        uint32_t samplesPerPixel = config.renderScale * config.renderScale * static_cast<uint32_t>(config.msaaSamples);
+        ImGui::TextDisabled("rendering %ux%u, %u samples per pixel", options.renderExtent.width, options.renderExtent.height, samplesPerPixel);
     }
-    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1.0f) {
+    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1) {
         changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
     }
     changed |= ImGui::SliderFloat("Pixel filter radius", &config.pixelFilterRadius, 0.0f, 2.0f,
