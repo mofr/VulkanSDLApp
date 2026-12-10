@@ -89,10 +89,6 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
-vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
-    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-
 float distributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -175,22 +171,19 @@ void main() {
 
     // Ambient
     {
-        // Split diffuse and specular components based on fresnel factor
-        vec3 F = fresnelSchlickRoughness(NdotV, F0, roughness);
-        vec3 ambient_kD = 1.0 - F;
-
-        // Diffuse component
-        vec3 diffusedRadiance = lambertianReflectedRadiance(N);
-        result += ambient_kD * diffusedRadiance * albedo;
+        // Split sum: the LUT integrates the lobe with Schlick's Fresnel F = F0 (1 - Fc) + Fc split into
+        // A = integral of (1 - Fc) and B = integral of Fc, so the directional albedo of the lobe is F0 * A + B.
+        // The Fresnel of the view angle is already inside the integral: multiplying A by it counts the grazing increase twice
+        vec2 dfg = texture(dfgLut, vec2(sqrt(NdotV), roughness)).rg;
+        vec3 specularAlbedo = F0 * dfg.x + dfg.y;
 
         // Specular component
         vec3 envColor = sampleSpecularEnvironment(R, roughness);
-        vec2 dfg = texture(dfgLut, vec2(sqrt(NdotV), roughness)).rg;
-        float scale = dfg.r;
-        float bias = dfg.g;
-        vec3 specularColor = scale * F + bias;
-        vec3 specularIBL = envColor * specularColor;
-        result += specularIBL;
+        result += envColor * specularAlbedo;
+
+        // Diffuse component: the energy not reflected by the specular lobe enters the surface
+        vec3 diffusedRadiance = lambertianReflectedRadiance(N);
+        result += (1.0 - specularAlbedo) * diffusedRadiance * albedo;
     }
 
     result += emitFactor;
