@@ -71,7 +71,7 @@ public:
         m_swapchain = std::make_unique<Swapchain>(args.physicalDevice, args.device, m_surface, extent, args.framesInFlight, args.vsyncEnabled, m_preferredSurfaceFormats);
         createSyncObjects();
         createCommandBuffers(args.graphicsQueueFamilyIndex);
-        createImages(extent);
+        createImages(getRenderExtent());
         createRenderPass();
     }
 
@@ -121,7 +121,7 @@ public:
             .framebuffer = m_sceneFramebuffer,
             .renderArea = {
                 .offset = { 0, 0 },
-                .extent = m_swapchain->getExtent(),
+                .extent = getRenderExtent(),
             },
             .clearValueCount = clearValues.size(),
             .pClearValues = clearValues.data(),
@@ -161,7 +161,8 @@ public:
             m_bloomFraction,
             m_bloomOnly,
             outputHeadroom(),
-            m_resolveAfterTonemapping
+            m_resolveAfterTonemapping,
+            m_renderScale
         );
     }
 
@@ -213,7 +214,16 @@ public:
     }
 
     // Getters
+    // Displayed image (swapchain)
     VkExtent2D getExtent() const { return m_swapchain->getExtent(); }
+    // Scene pass: the displayed extent times the render scale
+    VkExtent2D getRenderExtent() const {
+        VkExtent2D extent = m_swapchain->getExtent();
+        return {
+            std::max(1u, static_cast<uint32_t>(extent.width * m_renderScale + 0.5f)),
+            std::max(1u, static_cast<uint32_t>(extent.height * m_renderScale + 0.5f)),
+        };
+    }
     VkSurfaceFormatKHR getFormat() const { return m_swapchain->getFormat(); }
     VkFormat getImageFormat() const { return m_swapchain->getFormat().format; }
     VkFormat getDepthFormat() const { return m_depthFormat; }
@@ -238,6 +248,14 @@ public:
     void setMsaaSamples(VkSampleCountFlagBits samples) {
         if (samples == m_msaaSamples) return;
         m_msaaSamples = samples;
+        recreateSwapchain();
+    }
+
+    // Rendered pixels per displayed pixel along each axis: above 1 the tonemapping averages blocks (supersampling),
+    // below 1 it upscales
+    void setRenderScale(float scale) {
+        if (scale == m_renderScale) return;
+        m_renderScale = scale;
         recreateSwapchain();
     }
 
@@ -381,9 +399,15 @@ private:
     void createRenderPass() {
         createScenePass();
         createPresentPass();
-        VkExtent2D extent = m_swapchain->getExtent();
-        m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, extent, m_colorImageFormat, m_colorImageView);
-        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, extent, m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(), m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE);
+        // Bloom covers the same angles at any resolution: its reference pixel is the window's (logical) pixel
+        VkExtent2D renderExtent = getRenderExtent();
+        int windowWidth;
+        int windowHeight;
+        SDL_GetWindowSize(m_window, &windowWidth, &windowHeight);
+        float renderedPixelsPerWindowPixel = float(renderExtent.height) / float(std::max(windowHeight, 1));
+        uint32_t bloomFirstLevel = static_cast<uint32_t>(std::max(0.0f, std::round(std::log2(renderedPixelsPerWindowPixel))));
+        m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, renderExtent, m_colorImageFormat, m_colorImageView, bloomFirstLevel);
+        m_tonemapper = std::make_unique<Tonemapper>(m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout, m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(), m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE);
     }
 
     // Renders linear radiance into m_colorImage (resolving MSAA), leaves it ready for sampling
@@ -487,7 +511,7 @@ private:
         if (m_msaaSamples > 1) {
             framebufferAttachments.push_back(m_multisampledColorImageView);
         }
-        VkExtent2D extent = m_swapchain->getExtent();
+        VkExtent2D extent = getRenderExtent();
         VkFramebufferCreateInfo framebufferInfo {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
             .renderPass = m_renderPass,
@@ -584,7 +608,7 @@ private:
         destroyImages();
         VkExtent2D extent = getWindowExtent();
         m_swapchain = std::make_unique<Swapchain>(m_physicalDevice, m_device, m_surface, extent, m_framesInFlight, m_vsyncEnabled, m_preferredSurfaceFormats, std::move(m_swapchain));
-        createImages(extent);
+        createImages(getRenderExtent());
 
         vkDestroyRenderPass(m_device, m_renderPass, nullptr);
         vkDestroyRenderPass(m_device, m_presentRenderPass, nullptr);
@@ -656,6 +680,7 @@ private:
     float m_reinhardWhitePoint = 1.0f;
     float m_displayHeadroom = 1.0f;
     bool m_resolveAfterTonemapping = true;
+    float m_renderScale = 1.0f;
 
     // Only a floating point swapchain image holds values above SDR white
     float outputHeadroom() const {

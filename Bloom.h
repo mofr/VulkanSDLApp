@@ -16,20 +16,24 @@ The point spread function of the scattering is approximated by a sum of Gaussian
 (Jimenez 2014, "Next Generation Post Processing in Call of Duty: Advanced Warfare"):
 the radiance is downsampled into a mip chain of half resolution, every level is a twice wider blur,
 and on the way up every level is upsampled and added to the level above.
-Level 0 then holds the sum of levelCount blurs with equal weights. Equal weights give a halo falling off
+The result level then holds the sum of levelCount blurs with equal weights. Equal weights give a halo falling off
 as 1 / r^2 (every octave of radii gets the same energy), and divided by levelCount the sum has the same energy
 as the input, so the tonemapper can redistribute a fraction of the light: mix(radiance, scattered, fraction).
+
+The blurs cover the same angles at any rendering resolution: firstLevel levels finer than the reference pixel
+(log2 of the rendered pixels per reference pixel) only prefilter the downsampling and are not summed.
 */
 class Bloom {
 public:
-    Bloom(VkPhysicalDevice physicalDevice, VkDevice device, VkExtent2D extent, VkFormat format, VkImageView sourceView):
+    Bloom(VkPhysicalDevice physicalDevice, VkDevice device, VkExtent2D extent, VkFormat format, VkImageView sourceView, uint32_t firstLevel):
         m_device(device)
     {
         m_extent = {std::max(extent.width / 2, 1u), std::max(extent.height / 2, 1u)};
         m_levelCount = 1;
-        while (m_levelCount < maxLevelCount && std::min(m_extent.width >> m_levelCount, m_extent.height >> m_levelCount) >= 2) {
+        while (m_levelCount < firstLevel + summedLevelCount && std::min(m_extent.width >> m_levelCount, m_extent.height >> m_levelCount) >= 2) {
             ++m_levelCount;
         }
+        m_firstLevel = std::min(firstLevel, m_levelCount - 1);
 
         createImage(
             physicalDevice,
@@ -137,18 +141,18 @@ public:
             VkDescriptorSet source = level == 0 ? m_sourceDescriptorSet : m_levelDescriptorSets[level - 1];
             draw(commandBuffer, m_downsamplePass, m_downsamplePipeline, level, source);
         }
-        // Up: every level is upsampled and added to the level above
-        for (uint32_t level = m_levelCount - 1; level > 0; --level) {
+        // Up: every level is upsampled and added to the level above, down to the first summed level
+        for (uint32_t level = m_levelCount - 1; level > m_firstLevel; --level) {
             draw(commandBuffer, m_upsamplePass, m_upsamplePipeline, level - 1, m_levelDescriptorSets[level]);
         }
     }
 
-    // Sum of levelCount() blurs at half resolution
-    VkImageView resultView() const { return m_levelViews[0]; }
-    uint32_t levelCount() const { return m_levelCount; }
+    // Sum of levelCount() blurs
+    VkImageView resultView() const { return m_levelViews[m_firstLevel]; }
+    uint32_t levelCount() const { return m_levelCount - m_firstLevel; }
 
 private:
-    static constexpr uint32_t maxLevelCount = 8;
+    static constexpr uint32_t summedLevelCount = 8;
 
     struct PushConstants {
         float outputWidth;
@@ -369,6 +373,7 @@ private:
     VkDevice m_device;
     VkExtent2D m_extent; // of level 0
     uint32_t m_levelCount;
+    uint32_t m_firstLevel; // the result: levels from it on are summed
     VkImage m_image;
     VkDeviceMemory m_imageMemory;
     std::vector<VkImageView> m_levelViews;

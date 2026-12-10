@@ -425,7 +425,8 @@ int main() {
         std::cerr << "Failed to initialize SDL: " << SDL_GetError() << std::endl;
         return -1;
     }
-    SDL_Window* window = SDL_CreateWindow("Vulkan SDL App", width, height, SDL_WINDOW_VULKAN);
+    // High pixel density: on a Retina display the swapchain has the display's pixels (2x the window size), not upscaled
+    SDL_Window* window = SDL_CreateWindow("Vulkan SDL App", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
         std::cerr << "Failed to create window: " << SDL_GetError() << std::endl;
         SDL_Quit();
@@ -549,7 +550,7 @@ int main() {
 
     CubemapBackgroundPipeline backgroundPipeline(
         vulkanContext.device,
-        renderSurface.getExtent(),
+        renderSurface.getRenderExtent(),
         renderSurface.getRenderPass(),
         renderSurface.getMsaaSamples(),
         frameLevelResources.descriptorSetLayout()
@@ -558,7 +559,7 @@ int main() {
     Pipeline pipeline(
         vulkanContext.physicalDevice,
         vulkanContext.device,
-        renderSurface.getExtent(),
+        renderSurface.getRenderExtent(),
         renderSurface.getRenderPass(),
         renderSurface.getMsaaSamples(),
         config.sampleShading,
@@ -727,6 +728,7 @@ int main() {
             meshObjects
         );
 
+        renderingConfigOptions.renderExtent = renderSurface.getRenderExtent();
         renderingConfigOptions.displayHeadroom = SDL_GetFloatProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
         renderSurface.setTonemappingParameters(config.tonemapOperator, config.exposure, config.reinhardWhitePoint, config.hdrOutput ? renderingConfigOptions.displayHeadroom : 1.0f);
         renderSurface.setBloomParameters(config.bloomEnabled, config.bloomScatteredFraction, config.bloomOnly);
@@ -776,8 +778,12 @@ int main() {
                 renderSurface.setDisplayFormat(config.surfaceFormat);
             }
 
-            pipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples, config.sampleShading);
-            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), config.msaaSamples);
+            if (config.renderScale != oldConfig.renderScale) {
+                renderSurface.setRenderScale(config.renderScale);
+            }
+
+            pipeline.updateRenderPass(renderSurface.getRenderPass(), renderSurface.getRenderExtent(), config.msaaSamples, config.sampleShading);
+            backgroundPipeline.updateRenderPass(renderSurface.getRenderPass(), renderSurface.getRenderExtent(), config.msaaSamples);
 
             ImGui_ImplVulkan_Shutdown();
             ImGui_ImplVulkan_InitInfo init_info {

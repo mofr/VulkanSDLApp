@@ -74,13 +74,14 @@ public:
         float bloomFraction = 0.0f,
         bool bloomOnly = false,
         float displayHeadroom = 1.0f,
-        bool resolveAfterTonemapping = false // with MSAA: average the tonemapped samples instead of the radiance
+        bool resolveAfterTonemapping = false, // with MSAA or supersampling: average the tonemapped samples instead of the radiance
+        float renderScale = 1.0f // rendered pixels per displayed pixel along each axis
     ) {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
-        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom, resolveAfterTonemapping};
+        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom, resolveAfterTonemapping, renderScale};
         vkCmdPushConstants(commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants), &pushConstants);
 
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
@@ -96,6 +97,7 @@ private:
         int bloomOnly;
         float displayHeadroom;
         int resolveAfterTonemapping;
+        float renderScale;
     };
 
     static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device, bool multisampled) {

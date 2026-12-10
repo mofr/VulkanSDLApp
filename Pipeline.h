@@ -51,7 +51,8 @@ public:
         m_modelTransformDescriptorSets = createDescriptorSetsModelTransforms(poolSize);
     }
 
-    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples, bool sampleShading) {
+    void updateRenderPass(VkRenderPass renderPass, VkExtent2D extent, VkSampleCountFlagBits msaaSamples, bool sampleShading) {
+        m_extent = extent;
         m_msaaSamples = msaaSamples;
         m_sampleShading = sampleShading;
         m_renderPass = renderPass;

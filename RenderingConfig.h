@@ -23,6 +23,8 @@ struct RenderingConfig {
     bool sampleShading = false;
     // Average MSAA samples after tonemapping (what the display shows) instead of the radiance
     bool resolveAfterTonemapping = true;
+    // Rendered pixels per displayed pixel along each axis: above 1 supersampling, below 1 upscaling
+    float renderScale = 1.0f;
     bool useMipMaps = true;
     int environmentIndex = 0;
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
@@ -45,6 +47,7 @@ struct RenderingConfigOptions {
     std::span<const char*> surfaceFormatLabels;
     // Brightest value the display can show relative to SDR white, changes with the brightness of the display
     float displayHeadroom = 1.0f;
+    VkExtent2D renderExtent = {};
 };
 
 bool operator == (VkSurfaceFormatKHR f1, VkSurfaceFormatKHR f2) {
@@ -168,7 +171,23 @@ bool renderingConfigGui(
             ImGui::EndCombo();
         }
     }
-    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT) {
+    {
+        // Supersampling by rendering more pixels: the tonemapping pass averages a block of them per displayed pixel
+        static const std::array labels = { "0.5x", "1x", "2x", "3x", "4x" };
+        static const std::array values = { 0.5f, 1.0f, 2.0f, 3.0f, 4.0f };
+        int count = values.size();
+        int elem = 1;
+        for (int i = 0; i < count; ++i) {
+            if (config.renderScale == values[i]) elem = i;
+        }
+        if (ImGui::SliderInt("Render scale", &elem, 0, count - 1, labels[elem])) {
+            changed = true;
+            config.renderScale = values[elem];
+        }
+        float samplesPerPixel = std::max(1.0f, config.renderScale * config.renderScale) * static_cast<float>(config.msaaSamples);
+        ImGui::TextDisabled("rendering %ux%u, %g samples per pixel", options.renderExtent.width, options.renderExtent.height, samplesPerPixel);
+    }
+    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1.0f) {
         changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
     }
     {

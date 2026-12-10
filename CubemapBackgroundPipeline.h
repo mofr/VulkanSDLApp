@@ -29,7 +29,8 @@ public:
         vkDestroyPipelineLayout(m_device, m_layout, nullptr);
     }
 
-    void updateRenderPass(VkRenderPass renderPass, VkSampleCountFlagBits msaaSamples) {
+    void updateRenderPass(VkRenderPass renderPass, VkExtent2D extent, VkSampleCountFlagBits msaaSamples) {
+        m_extent = extent;
         m_msaaSamples = msaaSamples;
         m_renderPass = renderPass;
         vkDestroyPipeline(m_device, m_pipeline, nullptr);

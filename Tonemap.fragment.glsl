@@ -15,7 +15,8 @@ layout(push_constant) uniform PushConstants {
     int bloomLevelCount;
     int bloomOnly; // debug: show only the scattered light
     float displayHeadroom; // brightest displayable value relative to SDR white, 1 for SDR output
-    int resolveAfterTonemapping; // MULTISAMPLED only
+    int resolveAfterTonemapping; // with MSAA or supersampling
+    float renderScale; // rendered pixels per displayed pixel along each axis: > 1 supersampling, < 1 upscaling
 } pc;
 
 vec3 TonemapReinhard(vec3 color, float whitePoint)
@@ -152,26 +153,48 @@ vec3 displayValue(vec3 radiance, vec3 scattered) {
 }
 
 void main() {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    // Rendered pixels under this displayed pixel: a block of renderScale x renderScale when supersampling,
+    // the one rendered pixel it lies in when rendering at a lower resolution
+    vec2 pixel = floor(gl_FragCoord.xy);
+    ivec2 first = ivec2(floor(pixel * pc.renderScale));
+    ivec2 last = max(ivec2(ceil((pixel + 1.0) * pc.renderScale)), first + 1); // exclusive
+
     vec3 scattered = vec3(0.0);
     if (pc.bloomFraction > 0.0) {
-        vec2 uv = gl_FragCoord.xy / vec2(textureSize(radianceTexture, 0));
+        vec2 uv = gl_FragCoord.xy * pc.renderScale / vec2(textureSize(radianceTexture, 0));
         scattered = texture(bloomTexture, uv).rgb / float(pc.bloomLevelCount);
     }
-#ifdef MULTISAMPLED
+
     // Antialiasing averages what the display shows over the pixel, so the samples are resolved after the nonlinear
     // tonemapping curve and the clipping of the display. In a linear average one very bright sample at an edge
     // saturates the whole pixel.
+    vec3 sum = vec3(0.0);
+    float count = 0.0;
     if (pc.resolveAfterTonemapping != 0) {
-        int sampleCount = textureSamples(radianceSamples);
-        vec3 sum = vec3(0.0);
-        for (int i = 0; i < sampleCount; ++i) {
-            sum += displayValue(texelFetch(radianceSamples, pixel, i).rgb, scattered);
+        for (int y = first.y; y < last.y; ++y) {
+            for (int x = first.x; x < last.x; ++x) {
+#ifdef MULTISAMPLED
+                int sampleCount = textureSamples(radianceSamples);
+                for (int i = 0; i < sampleCount; ++i) {
+                    sum += displayValue(texelFetch(radianceSamples, ivec2(x, y), i).rgb, scattered);
+                }
+                count += float(sampleCount);
+#else
+                sum += displayValue(texelFetch(radianceTexture, ivec2(x, y), 0).rgb, scattered);
+                count += 1.0;
+#endif
+            }
         }
-        outColor = vec4(sum / float(sampleCount), 1.0);
+        outColor = vec4(sum / count, 1.0);
         return;
     }
-#endif
-    // Resolved linearly (average of the samples): what bloom uses
-    outColor = vec4(displayValue(texelFetch(radianceTexture, pixel, 0).rgb, scattered), 1.0);
+
+    // Resolved linearly (average of the samples, what bloom uses), tonemapped once
+    for (int y = first.y; y < last.y; ++y) {
+        for (int x = first.x; x < last.x; ++x) {
+            sum += texelFetch(radianceTexture, ivec2(x, y), 0).rgb;
+            count += 1.0;
+        }
+    }
+    outColor = vec4(displayValue(sum / count, scattered), 1.0);
 }
