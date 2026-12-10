@@ -38,6 +38,7 @@ public:
         uint32_t framesInFlight;
         bool vsyncEnabled;
         VkSampleCountFlagBits msaaSamples;
+        uint32_t renderScale; // see setRenderScale
         VkDescriptorSetLayout frameLevelDescriptorSetLayout;
     };
     struct Frame {
@@ -75,6 +76,7 @@ public:
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
         m_gpuTimer = std::make_unique<GpuTimer>(m_device, properties.limits.timestampPeriod, m_framesInFlight);
+        m_renderScale = args.renderScale;
         createImages(getRenderExtent());
         createRenderPass();
     }
@@ -123,7 +125,7 @@ public:
         };
         VkRenderPassBeginInfo renderPassBeginInfo{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-            .renderPass = readsSamples() ? m_renderPass : m_resolveOnlyRenderPass,
+            .renderPass = m_renderPass,
             .framebuffer = m_sceneFramebuffer,
             .renderArea = {
                 .offset = { 0, 0 },
@@ -168,8 +170,7 @@ public:
             m_reinhardWhitePoint,
             m_bloomFraction,
             m_bloomOnly,
-            outputHeadroom(),
-            m_resolveAfterTonemapping
+            outputHeadroom()
         );
     }
 
@@ -280,27 +281,23 @@ public:
         m_displayHeadroom = displayHeadroom;
     }
 
-    // With MSAA or supersampling: average the samples after tonemapping, or average the radiance.
-    // filterRadius: pixel filter in displayed pixels, 0 = box over the pixel, else Blackman-Harris of this radius
-    // Call outside of a frame
-    void setResolveParameters(bool afterTonemapping, float filterRadius) {
-        if (afterTonemapping == m_resolveAfterTonemapping && filterRadius == m_filterRadius) return;
-        m_resolveAfterTonemapping = afterTonemapping;
-        m_filterRadius = filterRadius;
-        vkDeviceWaitIdle(m_device);
-        m_tonemapper->setResolve(readsSamples(), filterRadius);
-    }
-
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
         m_bloomFraction = enabled ? scatteredFraction : 0.0f;
         m_bloomOnly = bloomOnly;
     }
 
 private:
-    // Whether the resolve reads the MSAA samples. A linear box over the pixel is what the hardware resolve does: then
-    // the samples stay in the tile memory of the GPU and the resolve reads the resolved image.
-    bool readsSamples() const {
-        return m_msaaSamples > 1 && (m_resolveAfterTonemapping || m_filterRadius > 0.0f);
+    // For attachments that live only during the scene pass (depth, MSAA samples): on a tile-based GPU they stay in the
+    // tile memory and need no memory of their own (memoryless on Apple)
+    VkMemoryPropertyFlags transientAttachmentMemory() const {
+        VkPhysicalDeviceMemoryProperties properties;
+        vkGetPhysicalDeviceMemoryProperties(m_physicalDevice, &properties);
+        for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+            if (properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) {
+                return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+            }
+        }
+        return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     }
 
     void createImages(VkExtent2D extent) {
@@ -312,8 +309,8 @@ private:
             extent.height,
             m_depthFormat,
             VK_IMAGE_TILING_OPTIMAL,
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+            transientAttachmentMemory(),
             m_depthImage,
             m_depthImageMemory,
             m_msaaSamples
@@ -372,9 +369,9 @@ private:
                 extent.height,
                 m_colorImageFormat,
                 VK_IMAGE_TILING_OPTIMAL,
-                // Sampled: tonemapping resolves the samples after the tonemapping curve
-                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                // Resolved into m_colorImage at the end of the scene pass
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                transientAttachmentMemory(),
                 m_multisampledColorImage,
                 m_multisampledColorImageMemory,
                 m_msaaSamples
@@ -427,10 +424,8 @@ private:
         uint32_t bloomFirstLevel = static_cast<uint32_t>(std::max(0.0f, std::round(std::log2(renderedPixelsPerWindowPixel))));
         m_bloom = std::make_unique<Bloom>(m_physicalDevice, m_device, renderExtent, m_colorImageFormat, m_colorImageView, bloomFirstLevel);
         m_tonemapper = std::make_unique<Tonemapper>(
-            m_physicalDevice, m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout,
-            m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(),
-            m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE, static_cast<uint32_t>(m_msaaSamples),
-            m_renderScale, readsSamples(), m_filterRadius
+            m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout,
+            m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(), m_renderScale
         );
     }
 
@@ -472,11 +467,12 @@ private:
                 .format = m_colorImageFormat,
                 .samples = m_msaaSamples,
                 .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                // Only the resolved image is kept: the samples never leave the tile memory
+                .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                 .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                 .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                .finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             });
         }
         VkAttachmentReference depthAttachmentRef {
@@ -528,13 +524,6 @@ private:
             .pDependencies = dependencies.data(),
         };
         if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_renderPass) != VK_SUCCESS) {
-            throw std::runtime_error("Failed to create scene render pass!");
-        }
-        // Compatible with m_renderPass (store operations do not matter): the same framebuffer and pipelines
-        if (m_msaaSamples > 1) {
-            attachments[msaaAttachment].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        }
-        if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_resolveOnlyRenderPass) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create scene render pass!");
         }
 
@@ -642,7 +631,6 @@ private:
         createImages(getRenderExtent());
 
         vkDestroyRenderPass(m_device, m_renderPass, nullptr);
-        vkDestroyRenderPass(m_device, m_resolveOnlyRenderPass, nullptr);
         vkDestroyRenderPass(m_device, m_presentRenderPass, nullptr);
         createRenderPass();
     }
@@ -697,8 +685,7 @@ private:
     std::vector<VkSurfaceFormatKHR> m_preferredSurfaceFormats;
     VkQueue m_graphicsQueue;
     VkQueue m_presentQueue;
-    VkRenderPass m_renderPass; // scene, stores the MSAA samples for the resolve
-    VkRenderPass m_resolveOnlyRenderPass; // scene, the MSAA samples are only resolved
+    VkRenderPass m_renderPass; // scene
     VkFramebuffer m_sceneFramebuffer;
     VkRenderPass m_presentRenderPass;
     VkCommandPool m_commandPool;
@@ -713,9 +700,7 @@ private:
     float m_exposure = 1.0f;
     float m_reinhardWhitePoint = 1.0f;
     float m_displayHeadroom = 1.0f;
-    bool m_resolveAfterTonemapping = true;
     uint32_t m_renderScale = 1;
-    float m_filterRadius = 0.0f;
 
     // Only a floating point swapchain image holds values above SDR white
     float outputHeadroom() const {

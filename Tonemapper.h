@@ -1,9 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cmath>
-#include <cstring>
-#include <numbers>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -12,26 +9,18 @@
 class Tonemapper {
 public:
     Tonemapper(
-        VkPhysicalDevice physicalDevice,
         VkDevice device,
         VkRenderPass renderPass,
         uint32_t subpass,
         VkExtent2D extent,
         VkDescriptorSetLayout frameLevelDescriptorSetLayout,
-        VkImageView radianceView,
+        VkImageView radianceView, // resolved by the scene pass
         VkImageView bloomView,
         uint32_t bloomLevelCount,
-        VkImageView multisampledRadianceView, // VK_NULL_HANDLE without MSAA
-        uint32_t sampleCount,
-        uint32_t renderScale, // rendered pixels per displayed pixel along each axis
-        bool readSamples, // see setResolve
-        float filterRadius
+        uint32_t renderScale // rendered pixels per displayed pixel along each axis
     ):
-        m_physicalDevice(physicalDevice),
         m_device(device),
         m_bloomLevelCount(bloomLevelCount),
-        m_multisampled(multisampledRadianceView != VK_NULL_HANDLE),
-        m_sampleCount(sampleCount),
         m_renderScale(renderScale)
     {
         VkSamplerCreateInfo samplerInfo {
@@ -44,29 +33,23 @@ public:
             .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         };
         vkCreateSampler(device, &samplerInfo, nullptr, &m_sampler);
-        m_descriptorSetLayout = createDescriptorSetLayout(device, m_multisampled);
+        m_descriptorSetLayout = createDescriptorSetLayout(device);
         m_descriptorPool = createDescriptorPool(device);
-        m_descriptorSet = createDescriptorSet(radianceView, bloomView, multisampledRadianceView);
-        setResolve(readSamples, filterRadius);
+        m_descriptorSet = createDescriptorSet(radianceView, bloomView);
         m_pipelineLayout = createPipelineLayout(device, {frameLevelDescriptorSetLayout, m_descriptorSetLayout});
-        m_resolvedPipeline = createPipeline(
-            device, extent, renderPass, subpass, m_pipelineLayout,
-            "build/FullscreenTriangle.vertex.spv", "build/Tonemap.fragment.spv"
+        m_pipeline = createPipeline(
+            device,
+            extent,
+            renderPass,
+            subpass,
+            m_pipelineLayout,
+            "build/FullscreenTriangle.vertex.spv",
+            "build/Tonemap.fragment.spv"
         );
-        if (m_multisampled) {
-            m_samplesPipeline = createPipeline(
-                device, extent, renderPass, subpass, m_pipelineLayout,
-                "build/FullscreenTriangle.vertex.spv", "build/Tonemap.fragment.multisampled.spv"
-            );
-        }
     }
 
     ~Tonemapper() {
-        destroyTapBuffer();
-        vkDestroyPipeline(m_device, m_resolvedPipeline, nullptr);
-        if (m_samplesPipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(m_device, m_samplesPipeline, nullptr);
-        }
+        vkDestroyPipeline(m_device, m_pipeline, nullptr);
         vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
         vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
         vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
@@ -91,143 +74,19 @@ public:
         float reinhardWhitePoint = 1.0f,
         float bloomFraction = 0.0f,
         bool bloomOnly = false,
-        float displayHeadroom = 1.0f,
-        bool resolveAfterTonemapping = false // with MSAA or supersampling: average the tonemapped samples instead of the radiance
+        float displayHeadroom = 1.0f
     ) {
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_readSamples ? m_samplesPipeline : m_resolvedPipeline);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
-        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom, resolveAfterTonemapping, static_cast<int>(m_renderScale), static_cast<int>(m_tapCount)};
+        PushConstants pushConstants = {static_cast<int>(tonemapOperator), exposure, reinhardWhitePoint, bloomFraction, static_cast<int>(m_bloomLevelCount), bloomOnly, displayHeadroom, static_cast<int>(m_renderScale)};
         vkCmdPushConstants(commandBuffer, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants), &pushConstants);
 
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
     }
 
-    // readSamples: filter the MSAA samples, else the image resolved by the render pass.
-    // Pixel filter radius in displayed pixels: 0 = box over the pixel, else Blackman-Harris.
-    // The GPU must not be using the tonemapper.
-    void setResolve(bool readSamples, float radius) {
-        m_readSamples = readSamples && m_multisampled;
-        std::vector<FilterTap> taps = pixelFilterTaps(m_renderScale, m_readSamples ? m_sampleCount : 1, radius);
-        destroyTapBuffer();
-        VkDeviceSize size = sizeof(FilterTap) * taps.size();
-        m_tapBuffer = createBuffer(m_device, m_physicalDevice, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &m_tapMemory);
-        void* data;
-        vkMapMemory(m_device, m_tapMemory, 0, size, 0, &data);
-        std::memcpy(data, taps.data(), size);
-        vkUnmapMemory(m_device, m_tapMemory);
-        m_tapCount = static_cast<uint32_t>(taps.size());
-
-        VkDescriptorBufferInfo bufferInfo {
-            .buffer = m_tapBuffer,
-            .offset = 0,
-            .range = size,
-        };
-        VkWriteDescriptorSet write {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = m_descriptorSet,
-            .dstBinding = 3,
-            .dstArrayElement = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .pBufferInfo = &bufferInfo,
-        };
-        vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
-    }
-
 private:
-    // A sample of the rendered image and its weight in the pixel filter: FilterTap in Tonemap.fragment.glsl
-    struct FilterTap {
-        int32_t x; // rendered pixel, from the first one of the displayed pixel's block
-        int32_t y;
-        int32_t sampleIndex;
-        float weight;
-    };
-
-    // Position of the samples inside a pixel: the standard sample locations of Vulkan (standardSampleLocations)
-    static std::vector<std::array<float, 2>> standardSamplePositions(uint32_t sampleCount) {
-        switch (sampleCount) {
-            case 1: return {{0.5f, 0.5f}};
-            case 2: return {{0.75f, 0.75f}, {0.25f, 0.25f}};
-            case 4: return {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
-            case 8: return {
-                {0.5625f, 0.3125f}, {0.4375f, 0.6875f}, {0.8125f, 0.5625f}, {0.3125f, 0.1875f},
-                {0.1875f, 0.8125f}, {0.0625f, 0.4375f}, {0.6875f, 0.9375f}, {0.9375f, 0.0625f}};
-            case 16: return {
-                {0.5625f, 0.5625f}, {0.4375f, 0.3125f}, {0.3125f, 0.625f}, {0.75f, 0.4375f},
-                {0.1875f, 0.375f}, {0.625f, 0.8125f}, {0.8125f, 0.6875f}, {0.6875f, 0.1875f},
-                {0.375f, 0.875f}, {0.5f, 0.0625f}, {0.25f, 0.125f}, {0.125f, 0.75f},
-                {0.0f, 0.5f}, {0.9375f, 0.25f}, {0.875f, 0.9375f}, {0.0625f, 0.0f}};
-            default: throw std::runtime_error("No standard sample locations for this sample count");
-        }
-    }
-
-    // Blackman-Harris window over [-radius, radius]
-    static double blackmanHarris(double x, double radius) {
-        if (std::abs(x) >= radius) return 0.0;
-        double t = 2.0 * std::numbers::pi * (x + radius) / (2.0 * radius);
-        return 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2.0 * t) - 0.01168 * std::cos(3.0 * t);
-    }
-
-    // Pixel filter: every sample of the neighbourhood weighted by its distance to the center of the displayed pixel.
-    // The box over the pixel lets through the detail finer than a pixel (its spectrum, sinc, has side lobes of -13 dB),
-    // which then aliases: a thin bright detail jumps from pixel to pixel as it moves. Blackman-Harris falls to zero
-    // smoothly and has almost no side lobes: of radius 1 it is as sharp as the box below the Nyquist frequency
-    // and lets through far less above it.
-    // With an integer render scale every displayed pixel sees the same pattern of samples around its center,
-    // so the weights are the same for all of them: only the samples of nonzero weight are listed.
-    static std::vector<FilterTap> pixelFilterTaps(uint32_t renderScale, uint32_t sampleCount, float radius) {
-        std::vector<std::array<float, 2>> positions = standardSamplePositions(sampleCount);
-        int scale = static_cast<int>(renderScale);
-        std::vector<FilterTap> taps;
-        if (radius <= 0.0f) {
-            float weight = 1.0f / static_cast<float>(scale * scale * positions.size());
-            for (int y = 0; y < scale; ++y) {
-                for (int x = 0; x < scale; ++x) {
-                    for (size_t i = 0; i < positions.size(); ++i) {
-                        taps.push_back({x, y, static_cast<int32_t>(i), weight});
-                    }
-                }
-            }
-            return taps;
-        }
-        // A sample of rendered pixel x of the block lies at (x + position) / scale displayed pixels from the block's
-        // corner, the center of the displayed pixel at 0.5
-        int first = static_cast<int>(std::floor(scale * (0.5f - radius))) - 1;
-        int last = static_cast<int>(std::ceil(scale * (0.5f + radius)));
-        std::vector<double> weights;
-        double sum = 0.0;
-        for (int y = first; y <= last; ++y) {
-            for (int x = first; x <= last; ++x) {
-                for (size_t i = 0; i < positions.size(); ++i) {
-                    double dx = (x + positions[i][0]) / scale - 0.5;
-                    double dy = (y + positions[i][1]) / scale - 0.5;
-                    double weight = blackmanHarris(dx, radius) * blackmanHarris(dy, radius);
-                    if (weight <= 0.0) continue;
-                    taps.push_back({x, y, static_cast<int32_t>(i), 0.0f});
-                    weights.push_back(weight);
-                    sum += weight;
-                }
-            }
-        }
-        if (taps.empty()) {
-            throw std::runtime_error("The pixel filter covers no sample: its radius is below 0.5");
-        }
-        for (size_t i = 0; i < taps.size(); ++i) {
-            taps[i].weight = static_cast<float>(weights[i] / sum);
-        }
-        return taps;
-    }
-
-    void destroyTapBuffer() {
-        if (m_tapBuffer == VK_NULL_HANDLE) return;
-        vkDestroyBuffer(m_device, m_tapBuffer, nullptr);
-        vkFreeMemory(m_device, m_tapMemory, nullptr);
-        m_tapBuffer = VK_NULL_HANDLE;
-        m_tapMemory = VK_NULL_HANDLE;
-    }
-
     struct PushConstants {
         int tonemapOperator;
         float exposure;
@@ -236,13 +95,11 @@ private:
         int bloomLevelCount;
         int bloomOnly;
         float displayHeadroom;
-        int resolveAfterTonemapping;
         int renderScale;
-        int filterTapCount;
     };
 
-    static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device, bool multisampled) {
-        std::vector bindings = {
+    static VkDescriptorSetLayout createDescriptorSetLayout(VkDevice device) {
+        std::array bindings = {
             VkDescriptorSetLayoutBinding {
                 .binding = 0,
                 .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -256,20 +113,6 @@ private:
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             },
         };
-        if (multisampled) {
-            bindings.push_back(VkDescriptorSetLayoutBinding {
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-            });
-        }
-        bindings.push_back(VkDescriptorSetLayoutBinding {
-            .binding = 3,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-        });
         VkDescriptorSetLayoutCreateInfo layoutInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .bindingCount = static_cast<uint32_t>(bindings.size()),
@@ -283,8 +126,7 @@ private:
 
     static VkDescriptorPool createDescriptorPool(VkDevice device) {
         std::array poolSizes = {
-            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=3},
-            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount=1},
+            VkDescriptorPoolSize{.type=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount=2},
         };
         VkDescriptorPoolCreateInfo poolInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -292,13 +134,13 @@ private:
             .poolSizeCount = poolSizes.size(),
             .pPoolSizes = poolSizes.data(),
         };
-        
+
         VkDescriptorPool descriptorPool;
         vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool);
         return descriptorPool;
     }
 
-    VkDescriptorSet createDescriptorSet(VkImageView radianceView, VkImageView bloomView, VkImageView multisampledRadianceView) const {
+    VkDescriptorSet createDescriptorSet(VkImageView radianceView, VkImageView bloomView) const {
         VkDescriptorSetAllocateInfo allocInfo {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
             .descriptorPool = m_descriptorPool,
@@ -317,13 +159,7 @@ private:
             .imageView = bloomView,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
-        // Read with texelFetch: the sampler is not used
-        VkDescriptorImageInfo multisampledRadianceInfo {
-            .sampler = m_sampler,
-            .imageView = multisampledRadianceView,
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        };
-        std::vector writes = {
+        std::array writes = {
             VkWriteDescriptorSet{
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .dstSet = descriptorSet,
@@ -343,17 +179,6 @@ private:
                 .pImageInfo = &bloomInfo,
             },
         };
-        if (m_multisampled) {
-            writes.push_back(VkWriteDescriptorSet{
-                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                .dstSet = descriptorSet,
-                .dstBinding = 2,
-                .dstArrayElement = 0,
-                .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                .pImageInfo = &multisampledRadianceInfo,
-            });
-        }
         vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
         return descriptorSet;
     }
@@ -497,20 +322,12 @@ private:
         return graphicsPipeline;
     }
 
-    VkPhysicalDevice m_physicalDevice;
     VkDevice m_device;
     uint32_t m_bloomLevelCount;
-    bool m_multisampled;
-    uint32_t m_sampleCount;
     uint32_t m_renderScale;
-    VkBuffer m_tapBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory m_tapMemory = VK_NULL_HANDLE;
-    uint32_t m_tapCount = 0;
     VkSampler m_sampler;
     VkPipelineLayout m_pipelineLayout;
-    VkPipeline m_resolvedPipeline; // reads the image resolved by the render pass
-    VkPipeline m_samplesPipeline = VK_NULL_HANDLE; // reads the MSAA samples
-    bool m_readSamples = false;
+    VkPipeline m_pipeline;
     VkDescriptorSetLayout m_descriptorSetLayout;
     VkDescriptorPool m_descriptorPool;
     VkDescriptorSet m_descriptorSet;

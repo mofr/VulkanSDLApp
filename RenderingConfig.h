@@ -15,24 +15,14 @@ struct RenderingConfig {
         EnvironmentLod = 4,
     };
 
-    enum class PixelFilter {
-        Box, // average over the pixel
-        BlackmanHarris,
-    };
-
     VkSurfaceFormatKHR surfaceFormat;
     bool vsyncEnabled = true;
     float maxAnisotropy = 0;
     VkSampleCountFlagBits msaaSamples = VK_SAMPLE_COUNT_1_BIT;
     // Run the fragment shader for every sample (supersampling) instead of once per pixel
     bool sampleShading = false;
-    // Average MSAA samples after tonemapping (what the display shows) instead of the radiance
-    bool resolveAfterTonemapping = true;
     // Rendered pixels per displayed pixel along each axis: above 1 supersampling
     uint32_t renderScale = 1;
-    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;
-    // In displayed pixels. From 0.5, at which the window still covers the samples of the pixel itself
-    float pixelFilterRadius = 1.0f;
     bool useMipMaps = true;
     int environmentIndex = 0;
     Tonemapper::Operator tonemapOperator = Tonemapper::Operator::PbrNeutral;
@@ -180,7 +170,7 @@ bool renderingConfigGui(
         }
     }
     {
-        // Supersampling by rendering more pixels: the resolve filters a block of them per displayed pixel
+        // Supersampling by rendering more pixels: the tonemapping pass averages a block of them per displayed pixel
         int scale = static_cast<int>(config.renderScale);
         if (ImGui::SliderInt("Render scale", &scale, 1, 4, "%dx")) {
             changed = true;
@@ -188,20 +178,6 @@ bool renderingConfigGui(
         }
         uint32_t samplesPerPixel = config.renderScale * config.renderScale * static_cast<uint32_t>(config.msaaSamples);
         ImGui::TextDisabled("rendering %ux%u, %u samples per pixel", options.renderExtent.width, options.renderExtent.height, samplesPerPixel);
-    }
-    if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1) {
-        changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
-    }
-    {
-        static const std::array labels = { "Box", "Blackman-Harris" };
-        int filter = static_cast<int>(config.pixelFilter);
-        if (ImGui::Combo("Pixel filter", &filter, labels.data(), labels.size())) {
-            changed = true;
-            config.pixelFilter = static_cast<RenderingConfig::PixelFilter>(filter);
-        }
-        if (config.pixelFilter == RenderingConfig::PixelFilter::BlackmanHarris) {
-            changed |= ImGui::SliderFloat("Filter radius", &config.pixelFilterRadius, 0.5f, 2.0f, "%.2f px", ImGuiSliderFlags_AlwaysClamp);
-        }
     }
     {
         if (ImGui::BeginCombo("Environment", options.environments[config.environmentIndex])) {

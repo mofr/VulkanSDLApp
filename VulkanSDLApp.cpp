@@ -495,6 +495,7 @@ int main(int argc, char** argv) {
         .framesInFlight = framesInFlight,
         .vsyncEnabled = config.vsyncEnabled,
         .msaaSamples = config.msaaSamples,
+        .renderScale = config.renderScale,
         .frameLevelDescriptorSetLayout = frameLevelResources.descriptorSetLayout(),
     });
     config.surfaceFormat = renderSurface.getFormat();
@@ -725,11 +726,6 @@ int main(int argc, char** argv) {
         if (controlCamera)
             cameraController->update(camera, dt);
 
-        // Before the scene pass: whether it stores the MSAA samples depends on it
-        renderSurface.setResolveParameters(
-            config.resolveAfterTonemapping,
-            config.pixelFilter == RenderingConfig::PixelFilter::Box ? 0.0f : config.pixelFilterRadius
-        );
         RenderSurface::Frame frame = renderSurface.beginFrame();
 
         frameLevelResources.setViewProjection(frame.swapchainImageIndex, camera.getViewMatrix(), camera.getProjectionMatrix());

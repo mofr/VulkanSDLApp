@@ -5,20 +5,6 @@
 
 layout(set = 1, binding = 0) uniform sampler2D radianceTexture;
 layout(set = 1, binding = 1) uniform sampler2D bloomTexture; // sum of bloomLevelCount blurs, half resolution
-#ifdef MULTISAMPLED
-layout(set = 1, binding = 2) uniform sampler2DMS radianceSamples; // MSAA samples of the radiance
-#endif
-
-// A sample of the rendered image and its weight in the pixel filter
-struct FilterTap {
-    ivec2 offset; // rendered pixel, from the first one of the displayed pixel's block
-    int sampleIndex;
-    float weight; // the weights sum to 1
-};
-layout(std430, set = 1, binding = 3) readonly buffer PixelFilter {
-    FilterTap taps[];
-};
-
 layout(location = 0) out vec4 outColor;
 
 layout(push_constant) uniform PushConstants {
@@ -29,9 +15,7 @@ layout(push_constant) uniform PushConstants {
     int bloomLevelCount;
     int bloomOnly; // debug: show only the scattered light
     float displayHeadroom; // brightest displayable value relative to SDR white, 1 for SDR output
-    int resolveAfterTonemapping; // with MSAA or supersampling
     int renderScale; // rendered pixels per displayed pixel along each axis: > 1 supersampling
-    int filterTapCount;
 } pc;
 
 vec3 TonemapReinhard(vec3 color, float whitePoint)
@@ -167,19 +151,8 @@ vec3 displayValue(vec3 radiance, vec3 scattered) {
     }
 }
 
-#ifdef MULTISAMPLED
-vec3 fetchSample(ivec2 pixel, int sampleIndex) {
-    return texelFetch(radianceSamples, pixel, sampleIndex).rgb;
-}
-#else
-vec3 fetchSample(ivec2 pixel, int sampleIndex) {
-    return texelFetch(radianceTexture, pixel, 0).rgb;
-}
-#endif
-
 void main() {
     ivec2 renderSize = textureSize(radianceTexture, 0);
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
 
     vec3 scattered = vec3(0.0);
     if (pc.bloomFraction > 0.0) {
@@ -187,30 +160,15 @@ void main() {
         scattered = texture(bloomTexture, uv).rgb / float(pc.bloomLevelCount);
     }
 
-    // Pixel filter: the samples around the displayed pixel weighted by their distance to its center
-    // (Tonemapper::pixelFilterTaps), the first rendered pixel of its block at offset 0.
-    // Beyond the border of the image the samples of the edge repeat.
-    ivec2 block = pixel * pc.renderScale;
-    ivec2 lastPixel = renderSize - 1;
+    // The radiance is resolved linearly, like a sensor integrates the light over the area of its pixel: the MSAA samples
+    // by the scene pass, the block of rendered pixels under the displayed pixel (supersampling) here
+    ivec2 block = ivec2(gl_FragCoord.xy) * pc.renderScale;
     vec3 sum = vec3(0.0);
-
-    // Antialiasing averages what the display shows over the pixel, so the samples are resolved after the nonlinear
-    // tonemapping curve and the clipping of the display. In a linear average one very bright sample at an edge
-    // saturates the whole pixel.
-    if (pc.resolveAfterTonemapping != 0) {
-        for (int i = 0; i < pc.filterTapCount; ++i) {
-            FilterTap tap = taps[i];
-            vec3 radiance = fetchSample(clamp(block + tap.offset, ivec2(0), lastPixel), tap.sampleIndex);
-            sum += tap.weight * displayValue(radiance, scattered);
+    for (int y = 0; y < pc.renderScale; ++y) {
+        for (int x = 0; x < pc.renderScale; ++x) {
+            sum += texelFetch(radianceTexture, block + ivec2(x, y), 0).rgb;
         }
-        outColor = vec4(sum, 1.0);
-        return;
     }
-
-    // Resolved linearly, tonemapped once
-    for (int i = 0; i < pc.filterTapCount; ++i) {
-        FilterTap tap = taps[i];
-        sum += tap.weight * fetchSample(clamp(block + tap.offset, ivec2(0), lastPixel), tap.sampleIndex);
-    }
-    outColor = vec4(displayValue(sum, scattered), 1.0);
+    vec3 radiance = sum / float(pc.renderScale * pc.renderScale);
+    outColor = vec4(displayValue(radiance, scattered), 1.0);
 }
