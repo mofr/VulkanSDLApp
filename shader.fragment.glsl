@@ -140,6 +140,17 @@ void main() {
 
     vec3 N = normalize(fragNormal);
     vec3 V = normalize(cameraPos - fragPosition);
+
+    // Near a silhouette the interpolated normal can face away from the viewer: the triangle is front-facing,
+    // but its vertices lie behind the silhouette of the smooth surface their normals sample.
+    // Then R = 2 (N.V) N - V turns behind the object and reflects what the object hides (bright dots on silhouettes).
+    // Visible points of a smooth surface have N.V >= 0, and N.V = 0 on its silhouette: project the normal onto
+    // the plane perpendicular to V, so R = -V continues the view ray and reflects what is seen right next to the silhouette
+    float interpolatedCosNV = dot(N, V);
+    if (interpolatedCosNV < 0.0) {
+        N = normalize(N - interpolatedCosNV * V);
+    }
+
     vec3 R = reflect(-V, N);
     float NdotV = clamp(dot(N, V), 0.001, 1.0);
 
@@ -194,9 +205,8 @@ void main() {
         vec2 offset = fract(gl_FragCoord.xy) - 0.5;
         result = vec3(dot(offset, offset) * 4.0);
     } else if (debugView == 2) {
-        // Interpolated normals facing away from the camera are magenta
-        float cosNV = dot(N, V);
-        result = cosNV < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.1 + 0.4 * cosNV);
+        // Interpolated normals facing away from the camera (before the correction above) are magenta
+        result = interpolatedCosNV < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(0.1 + 0.4 * interpolatedCosNV);
     } else if (debugView == 3) {
         // Where inputs are interpolated: stripes finer than a pixel computed from an interpolated input.
         // Interpolated once per pixel (MSAA) they alias into moire, interpolated per sample (SSAA) they average towards gray.

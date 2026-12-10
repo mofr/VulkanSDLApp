@@ -1,7 +1,5 @@
 Rendering
 - Specular aliasing, remaining:
- - Rare interpolated normals facing away from the camera on the stool silhouette (Debug view: Backfacing normals):
-   smooth normals don't match the geometry; bend the shading normal towards the viewer if they become noticeable
  - Geometric specular antialiasing (branch specular-aa), postponed: with the very bright sun on smooth spheres
    the widened GGX lobe inflates the whole tail (it scales with alpha^2), so the highlight grows instead of being filtered.
    Revisit with normal mapping
