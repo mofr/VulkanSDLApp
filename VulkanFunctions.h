@@ -233,7 +233,7 @@ VkSampler createLookupTableSampler(VkDevice device) {
     return sampler;
 }
 
-VkSampler createEnvironmentSampler(VkDevice device, float maxAnisotropy) {
+VkSampler createEnvironmentSampler(VkDevice device, float maxAnisotropy, bool useMipMaps) {
     VkSamplerCreateInfo samplerInfo {
         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter = VK_FILTER_LINEAR,
@@ -248,7 +248,7 @@ VkSampler createEnvironmentSampler(VkDevice device, float maxAnisotropy) {
         .compareEnable = VK_FALSE,
         .compareOp = VK_COMPARE_OP_ALWAYS,
         .minLod = 0.0f,
-        .maxLod = VK_LOD_CLAMP_NONE,
+        .maxLod = useMipMaps ? VK_LOD_CLAMP_NONE : 0.0f,
         .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
         .unnormalizedCoordinates = VK_FALSE,
     };

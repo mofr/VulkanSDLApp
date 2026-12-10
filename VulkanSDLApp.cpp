@@ -531,7 +531,7 @@ int main() {
         "Yokohama",
         "Debug Cubemap",
     };
-    VkSampler environmentSampler = createEnvironmentSampler(vulkanContext.device, config.maxAnisotropy);
+    VkSampler environmentSampler = createEnvironmentSampler(vulkanContext.device, config.maxAnisotropy, config.useMipMaps);
 
     std::vector<VkSurfaceFormatKHR> supportedSurfaceFormats;
     for (const auto& surfaceFormat : preferredSurfaceFormats) {
@@ -762,6 +762,9 @@ int main() {
                         obj.roughnessSampler
                     );
                 }
+                // The descriptor sets take the environment sampler every frame (setEnvironment)
+                vkDestroySampler(vulkanContext.device, environmentSampler, nullptr);
+                environmentSampler = createEnvironmentSampler(vulkanContext.device, config.maxAnisotropy, config.useMipMaps);
             }
             if (config.vsyncEnabled != oldConfig.vsyncEnabled) {
                 renderSurface.setVsync(config.vsyncEnabled);
