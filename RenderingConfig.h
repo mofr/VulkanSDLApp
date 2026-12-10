@@ -29,7 +29,7 @@ struct RenderingConfig {
     float pixelFilterRadius = 1.0f;
     bool useMipMaps = true;
     int environmentIndex = 0;
-    Tonemapper::Operator tonemapOperator = Tonemapper::Operator::NoTonemapping;
+    Tonemapper::Operator tonemapOperator = Tonemapper::Operator::PbrNeutral;
     float exposure = 1.0f;
     float reinhardWhitePoint = 1.0f;
     // Use the HDR headroom of the display, or tonemap into SDR range
