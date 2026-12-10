@@ -10,6 +10,7 @@
 #include "VulkanFunctions.h"
 #include "Tonemapper.h"
 #include "Bloom.h"
+#include "GpuTimer.h"
 
 /*
 Manages:
@@ -71,6 +72,9 @@ public:
         m_swapchain = std::make_unique<Swapchain>(args.physicalDevice, args.device, m_surface, extent, args.framesInFlight, args.vsyncEnabled, m_preferredSurfaceFormats);
         createSyncObjects();
         createCommandBuffers(args.graphicsQueueFamilyIndex);
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(m_physicalDevice, &properties);
+        m_gpuTimer = std::make_unique<GpuTimer>(m_device, properties.limits.timestampPeriod, m_framesInFlight);
         createImages(getRenderExtent());
         createRenderPass();
     }
@@ -86,6 +90,7 @@ public:
 
     Frame beginFrame(VkClearColorValue clearColor = {}) {
         vkWaitForFences(m_device, 1, &m_renderFences[m_currentFrame], true, UINT64_MAX);
+        m_gpuTimer->collect(m_currentFrame);
         uint32_t swapchainImageIndex;
         VkSemaphore swapchainImageAvailableSemaphore;
         while (true) {
@@ -109,6 +114,7 @@ public:
         if (vkBeginCommandBuffer(commandBuffer, &commanBufferBeginInfo) != VK_SUCCESS) {
             throw std::runtime_error("Failed to begin recording command buffer!");
         }
+        m_gpuTimer->begin(commandBuffer, m_currentFrame);
 
         std::array clearValues{
             VkClearValue{.depthStencil={1.0f, 0}},
@@ -134,10 +140,12 @@ public:
     // Ends the scene pass and begins the present pass, which is open for UI drawing until endFrame
     void postprocess(Frame frame, VkDescriptorSet frameLevelDescriptorSet) {
         vkCmdEndRenderPass(frame.commandBuffer);
+        m_gpuTimer->mark(frame.commandBuffer, m_currentFrame, "scene");
 
         if (m_bloomFraction > 0.0f) {
             m_bloom->render(frame.commandBuffer);
         }
+        m_gpuTimer->mark(frame.commandBuffer, m_currentFrame, "bloom");
 
         VkClearValue clearValue {.color = {}};
         VkRenderPassBeginInfo renderPassBeginInfo {
@@ -169,6 +177,7 @@ public:
 
     void endFrame(Frame frame) {
         vkCmdEndRenderPass(frame.commandBuffer);
+        m_gpuTimer->mark(frame.commandBuffer, m_currentFrame, "tonemap+ui");
 
         if (vkEndCommandBuffer(frame.commandBuffer) != VK_SUCCESS) {
             throw std::runtime_error("Failed to record command buffer!");
@@ -675,6 +684,7 @@ private:
     bool m_vsyncEnabled;
     std::unique_ptr<Swapchain> m_swapchain;
     VkDescriptorSetLayout m_frameLevelDescriptorSetLayout;
+    std::unique_ptr<GpuTimer> m_gpuTimer;
 
     // Tone mapping
     std::unique_ptr<Tonemapper> m_tonemapper;

@@ -410,11 +410,26 @@ void sphericalHarmonicsGui(std::vector<glm::vec3>& shCoeffs) {
     ImGui::End();
 }
 
-int main() {
+int main(int argc, char** argv) {
     PROFILE_ME;
+    // Measurements: --no-vsync keeps the GPU busy (at full clock), --frames N quits after N frames
+    bool vsyncEnabled = true;
+    long frameLimit = 0;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--no-vsync") {
+            vsyncEnabled = false;
+        } else if (arg == "--frames" && i + 1 < argc) {
+            frameLimit = std::stol(argv[++i]);
+        } else {
+            std::cerr << "Unknown argument: " << arg << std::endl;
+            return -1;
+        }
+    }
+
     VulkanContext vulkanContext;
     RenderingConfig config {
-        .vsyncEnabled = true,
+        .vsyncEnabled = vsyncEnabled,
         .maxAnisotropy = vulkanContext.physicalDeviceProperties.limits.maxSamplerAnisotropy,
         .msaaSamples = VK_SAMPLE_COUNT_4_BIT,
     };
@@ -746,6 +761,9 @@ int main() {
         ImGui_ImplVulkan_RenderDrawData(imguiDrawData, frame.commandBuffer);
 
         renderSurface.endFrame(frame);
+        if (frameLimit > 0 && --frameLimit == 0) {
+            running = false;
+        }
 
         if (configChanged) {
             vkDeviceWaitIdle(vulkanContext.device);

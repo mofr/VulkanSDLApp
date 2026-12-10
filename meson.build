@@ -117,6 +117,7 @@ app = executable(
                 'UniformBuffer.h',
                 'ColorTemperature.h',
                 'Tonemapper.h',
+                'GpuTimer.h',
                 '3rdparty/stb_image.cpp',
                 '3rdparty/tiny_obj_loader.cpp',
                 '3rdparty/tinyexr.h',
