@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "PreExposure.glsl"
 
 layout(location = 0) in vec3 inTexCoord;
 layout(location = 0) out vec4 outColor;
@@ -27,5 +30,5 @@ void main() {
         color += sunRadiance;
     }
 
-    outColor = vec4(color, 1.0);
+    outColor = vec4(storedRadiance(color), 1.0);
 }

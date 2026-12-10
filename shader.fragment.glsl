@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "PreExposure.glsl"
 
 // MSAA, one invocation per pixel: interpolate inside the covered part of the pixel (centroid),
 // the pixel center can lie outside the triangle and extrapolate attributes.
@@ -233,5 +236,5 @@ void main() {
         result = vec3(clamp(log2(max(texels, 1e-6)), 0.0, maxLevel) / maxLevel);
     }
 
-    outColor = vec4(result, 1.0);
+    outColor = vec4(storedRadiance(result), 1.0);
 }

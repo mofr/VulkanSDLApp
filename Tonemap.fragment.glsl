@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "PreExposure.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D radianceTexture;
 layout(set = 1, binding = 1) uniform sampler2D bloomTexture; // sum of bloomLevelCount blurs, half resolution
@@ -135,7 +138,7 @@ vec3 displayValue(vec3 radiance, vec3 scattered) {
         // Scattering redistributes light: energy is preserved
         radiance = pc.bloomOnly != 0 ? pc.bloomFraction * scattered : mix(radiance, scattered, pc.bloomFraction);
     }
-    radiance *= pc.exposure;
+    radiance *= pc.exposure / preExposure; // the images store radiance times preExposure
 
     // The operators are SDR curves T mapping [0, inf) into [0, 1]. For an HDR display with headroom H they are stretched
     // along both axes: H * T(x / H) reaches H instead of 1, and keeps the slope near black, so curves without a toe

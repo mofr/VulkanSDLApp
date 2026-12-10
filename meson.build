@@ -45,7 +45,8 @@ foreach shader_file : shader_list
         shader_file,
         input : shader_file,
         output : output_file,
-        command : ['glslc', '-fshader-stage=' + shader_stage, '@INPUT@', '-o', '@OUTPUT@'],
+        command : ['glslc', '-fshader-stage=' + shader_stage, '-MD', '-MF', '@DEPFILE@', '@INPUT@', '-o', '@OUTPUT@'],
+        depfile : output_file + '.d',
         build_by_default : true,
     )
     compiled_shaders += compiled_shader
@@ -56,7 +57,8 @@ compiled_shaders += custom_target(
     'shader.fragment.sample',
     input : 'shader.fragment.glsl',
     output : 'shader.fragment.sample.spv',
-    command : ['glslc', '-fshader-stage=fragment', '-DSAMPLE_SHADING', '@INPUT@', '-o', '@OUTPUT@'],
+    command : ['glslc', '-fshader-stage=fragment', '-DSAMPLE_SHADING', '-MD', '-MF', '@DEPFILE@', '@INPUT@', '-o', '@OUTPUT@'],
+    depfile : 'shader.fragment.sample.spv.d',
     build_by_default : true,
 )
 
@@ -65,7 +67,8 @@ compiled_shaders += custom_target(
     'Tonemap.fragment.multisampled',
     input : 'Tonemap.fragment.glsl',
     output : 'Tonemap.fragment.multisampled.spv',
-    command : ['glslc', '-fshader-stage=fragment', '-DMULTISAMPLED', '@INPUT@', '-o', '@OUTPUT@'],
+    command : ['glslc', '-fshader-stage=fragment', '-DMULTISAMPLED', '-MD', '-MF', '@DEPFILE@', '@INPUT@', '-o', '@OUTPUT@'],
+    depfile : 'Tonemap.fragment.multisampled.spv.d',
     build_by_default : true,
 )
 

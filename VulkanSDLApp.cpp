@@ -486,8 +486,8 @@ int main(int argc, char** argv) {
         .physicalDevice = vulkanContext.physicalDevice,
         .device = vulkanContext.device,
         .preferredSurfaceFormats = preferredSurfaceFormats,
-        // fp32: the radiance of the sun (~1e5) does not fit into fp16 (max 65504)
-        .renderInFormat = VK_FORMAT_R32G32B32A32_SFLOAT,
+        // Half floats hold the radiance of the sun (~84000) because it is stored pre-exposed (PreExposure.glsl)
+        .renderInFormat = VK_FORMAT_R16G16B16A16_SFLOAT,
         .graphicsQueue = vulkanContext.graphicsQueue,
         .presentQueue = vulkanContext.graphicsQueue,
         .graphicsQueueFamilyIndex = vulkanContext.graphicsQueueFamilyIndex,
