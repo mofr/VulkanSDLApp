@@ -123,7 +123,7 @@ public:
         };
         VkRenderPassBeginInfo renderPassBeginInfo{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-            .renderPass = m_renderPass,
+            .renderPass = readsSamples() ? m_renderPass : m_resolveOnlyRenderPass,
             .framebuffer = m_sceneFramebuffer,
             .renderArea = {
                 .offset = { 0, 0 },
@@ -282,12 +282,13 @@ public:
 
     // With MSAA or supersampling: average the samples after tonemapping, or average the radiance.
     // filterRadius: pixel filter in displayed pixels, 0 = box over the pixel, else Blackman-Harris of this radius
+    // Call outside of a frame
     void setResolveParameters(bool afterTonemapping, float filterRadius) {
+        if (afterTonemapping == m_resolveAfterTonemapping && filterRadius == m_filterRadius) return;
         m_resolveAfterTonemapping = afterTonemapping;
-        if (filterRadius == m_filterRadius) return;
         m_filterRadius = filterRadius;
         vkDeviceWaitIdle(m_device);
-        m_tonemapper->setPixelFilter(filterRadius);
+        m_tonemapper->setResolve(readsSamples(), filterRadius);
     }
 
     void setBloomParameters(bool enabled, float scatteredFraction, bool bloomOnly) {
@@ -296,6 +297,12 @@ public:
     }
 
 private:
+    // Whether the resolve reads the MSAA samples. A linear box over the pixel is what the hardware resolve does: then
+    // the samples stay in the tile memory of the GPU and the resolve reads the resolved image.
+    bool readsSamples() const {
+        return m_msaaSamples > 1 && (m_resolveAfterTonemapping || m_filterRadius > 0.0f);
+    }
+
     void createImages(VkExtent2D extent) {
         m_depthFormat = findDepthFormat(m_physicalDevice);
         createImage(
@@ -423,7 +430,7 @@ private:
             m_physicalDevice, m_device, m_presentRenderPass, 0, m_swapchain->getExtent(), m_frameLevelDescriptorSetLayout,
             m_colorImageView, m_bloom->resultView(), m_bloom->levelCount(),
             m_msaaSamples > 1 ? m_multisampledColorImageView : VK_NULL_HANDLE, static_cast<uint32_t>(m_msaaSamples),
-            m_renderScale, m_filterRadius
+            m_renderScale, readsSamples(), m_filterRadius
         );
     }
 
@@ -521,6 +528,13 @@ private:
             .pDependencies = dependencies.data(),
         };
         if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_renderPass) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create scene render pass!");
+        }
+        // Compatible with m_renderPass (store operations do not matter): the same framebuffer and pipelines
+        if (m_msaaSamples > 1) {
+            attachments[msaaAttachment].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        }
+        if (vkCreateRenderPass(m_device, &renderPassCreateInfo, nullptr, &m_resolveOnlyRenderPass) != VK_SUCCESS) {
             throw std::runtime_error("Failed to create scene render pass!");
         }
 
@@ -628,6 +642,7 @@ private:
         createImages(getRenderExtent());
 
         vkDestroyRenderPass(m_device, m_renderPass, nullptr);
+        vkDestroyRenderPass(m_device, m_resolveOnlyRenderPass, nullptr);
         vkDestroyRenderPass(m_device, m_presentRenderPass, nullptr);
         createRenderPass();
     }
@@ -682,7 +697,8 @@ private:
     std::vector<VkSurfaceFormatKHR> m_preferredSurfaceFormats;
     VkQueue m_graphicsQueue;
     VkQueue m_presentQueue;
-    VkRenderPass m_renderPass; // scene
+    VkRenderPass m_renderPass; // scene, stores the MSAA samples for the resolve
+    VkRenderPass m_resolveOnlyRenderPass; // scene, the MSAA samples are only resolved
     VkFramebuffer m_sceneFramebuffer;
     VkRenderPass m_presentRenderPass;
     VkCommandPool m_commandPool;

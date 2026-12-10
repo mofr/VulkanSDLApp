@@ -725,6 +725,11 @@ int main(int argc, char** argv) {
         if (controlCamera)
             cameraController->update(camera, dt);
 
+        // Before the scene pass: whether it stores the MSAA samples depends on it
+        renderSurface.setResolveParameters(
+            config.resolveAfterTonemapping,
+            config.pixelFilter == RenderingConfig::PixelFilter::Box ? 0.0f : config.pixelFilterRadius
+        );
         RenderSurface::Frame frame = renderSurface.beginFrame();
 
         frameLevelResources.setViewProjection(frame.swapchainImageIndex, camera.getViewMatrix(), camera.getProjectionMatrix());
@@ -747,7 +752,6 @@ int main(int argc, char** argv) {
         renderingConfigOptions.displayHeadroom = SDL_GetFloatProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f);
         renderSurface.setTonemappingParameters(config.tonemapOperator, config.exposure, config.reinhardWhitePoint, config.hdrOutput ? renderingConfigOptions.displayHeadroom : 1.0f);
         renderSurface.setBloomParameters(config.bloomEnabled, config.bloomScatteredFraction, config.bloomOnly);
-        renderSurface.setResolveParameters(config.resolveAfterTonemapping, config.pixelFilterRadius);
         renderSurface.postprocess(frame, frameLevelResources.descriptorSet(frame.swapchainImageIndex));
 
         ImGui_ImplVulkan_NewFrame();

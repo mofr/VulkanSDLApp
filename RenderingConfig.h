@@ -15,6 +15,11 @@ struct RenderingConfig {
         EnvironmentLod = 4,
     };
 
+    enum class PixelFilter {
+        Box, // average over the pixel
+        BlackmanHarris,
+    };
+
     VkSurfaceFormatKHR surfaceFormat;
     bool vsyncEnabled = true;
     float maxAnisotropy = 0;
@@ -25,7 +30,8 @@ struct RenderingConfig {
     bool resolveAfterTonemapping = true;
     // Rendered pixels per displayed pixel along each axis: above 1 supersampling
     uint32_t renderScale = 1;
-    // Pixel filter in displayed pixels: 0 = box over the pixel, else Blackman-Harris of this radius
+    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;
+    // In displayed pixels. From 0.5, at which the window still covers the samples of the pixel itself
     float pixelFilterRadius = 1.0f;
     bool useMipMaps = true;
     int environmentIndex = 0;
@@ -186,8 +192,17 @@ bool renderingConfigGui(
     if (config.msaaSamples > VK_SAMPLE_COUNT_1_BIT || config.renderScale > 1) {
         changed |= ImGui::Checkbox("Resolve after tonemapping", &config.resolveAfterTonemapping);
     }
-    changed |= ImGui::SliderFloat("Pixel filter radius", &config.pixelFilterRadius, 0.0f, 2.0f,
-        config.pixelFilterRadius > 0.0f ? "Blackman-Harris %.2f px" : "box");
+    {
+        static const std::array labels = { "Box", "Blackman-Harris" };
+        int filter = static_cast<int>(config.pixelFilter);
+        if (ImGui::Combo("Pixel filter", &filter, labels.data(), labels.size())) {
+            changed = true;
+            config.pixelFilter = static_cast<RenderingConfig::PixelFilter>(filter);
+        }
+        if (config.pixelFilter == RenderingConfig::PixelFilter::BlackmanHarris) {
+            changed |= ImGui::SliderFloat("Filter radius", &config.pixelFilterRadius, 0.5f, 2.0f, "%.2f px", ImGuiSliderFlags_AlwaysClamp);
+        }
+    }
     {
         if (ImGui::BeginCombo("Environment", options.environments[config.environmentIndex])) {
             for (size_t i = 0; i < options.environments.size(); ++i) {

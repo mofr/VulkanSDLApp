@@ -24,7 +24,8 @@ public:
         VkImageView multisampledRadianceView, // VK_NULL_HANDLE without MSAA
         uint32_t sampleCount,
         uint32_t renderScale, // rendered pixels per displayed pixel along each axis
-        float filterRadius // see setPixelFilter
+        bool readSamples, // see setResolve
+        float filterRadius
     ):
         m_physicalDevice(physicalDevice),
         m_device(device),
@@ -46,22 +47,26 @@ public:
         m_descriptorSetLayout = createDescriptorSetLayout(device, m_multisampled);
         m_descriptorPool = createDescriptorPool(device);
         m_descriptorSet = createDescriptorSet(radianceView, bloomView, multisampledRadianceView);
-        setPixelFilter(filterRadius);
+        setResolve(readSamples, filterRadius);
         m_pipelineLayout = createPipelineLayout(device, {frameLevelDescriptorSetLayout, m_descriptorSetLayout});
-        m_pipeline = createPipeline(
-            device,
-            extent,
-            renderPass,
-            subpass,
-            m_pipelineLayout,
-            "build/FullscreenTriangle.vertex.spv",
-            m_multisampled ? "build/Tonemap.fragment.multisampled.spv" : "build/Tonemap.fragment.spv"
+        m_resolvedPipeline = createPipeline(
+            device, extent, renderPass, subpass, m_pipelineLayout,
+            "build/FullscreenTriangle.vertex.spv", "build/Tonemap.fragment.spv"
         );
+        if (m_multisampled) {
+            m_samplesPipeline = createPipeline(
+                device, extent, renderPass, subpass, m_pipelineLayout,
+                "build/FullscreenTriangle.vertex.spv", "build/Tonemap.fragment.multisampled.spv"
+            );
+        }
     }
 
     ~Tonemapper() {
         destroyTapBuffer();
-        vkDestroyPipeline(m_device, m_pipeline, nullptr);
+        vkDestroyPipeline(m_device, m_resolvedPipeline, nullptr);
+        if (m_samplesPipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(m_device, m_samplesPipeline, nullptr);
+        }
         vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
         vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
         vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
@@ -89,7 +94,7 @@ public:
         float displayHeadroom = 1.0f,
         bool resolveAfterTonemapping = false // with MSAA or supersampling: average the tonemapped samples instead of the radiance
     ) {
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_readSamples ? m_samplesPipeline : m_resolvedPipeline);
         std::array descriptorSets = {frameLevelDescriptorSet, m_descriptorSet};
         vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 
@@ -99,10 +104,12 @@ public:
         vkCmdDraw(commandBuffer, 3, 1, 0, 0);
     }
 
-    // Pixel filter of the resolve, radius in displayed pixels: 0 = box over the pixel, else Blackman-Harris.
+    // readSamples: filter the MSAA samples, else the image resolved by the render pass.
+    // Pixel filter radius in displayed pixels: 0 = box over the pixel, else Blackman-Harris.
     // The GPU must not be using the tonemapper.
-    void setPixelFilter(float radius) {
-        std::vector<FilterTap> taps = pixelFilterTaps(m_renderScale, m_sampleCount, radius);
+    void setResolve(bool readSamples, float radius) {
+        m_readSamples = readSamples && m_multisampled;
+        std::vector<FilterTap> taps = pixelFilterTaps(m_renderScale, m_readSamples ? m_sampleCount : 1, radius);
         destroyTapBuffer();
         VkDeviceSize size = sizeof(FilterTap) * taps.size();
         m_tapBuffer = createBuffer(m_device, m_physicalDevice, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &m_tapMemory);
@@ -203,6 +210,9 @@ private:
                     sum += weight;
                 }
             }
+        }
+        if (taps.empty()) {
+            throw std::runtime_error("The pixel filter covers no sample: its radius is below 0.5");
         }
         for (size_t i = 0; i < taps.size(); ++i) {
             taps[i].weight = static_cast<float>(weights[i] / sum);
@@ -498,7 +508,9 @@ private:
     uint32_t m_tapCount = 0;
     VkSampler m_sampler;
     VkPipelineLayout m_pipelineLayout;
-    VkPipeline m_pipeline;
+    VkPipeline m_resolvedPipeline; // reads the image resolved by the render pass
+    VkPipeline m_samplesPipeline = VK_NULL_HANDLE; // reads the MSAA samples
+    bool m_readSamples = false;
     VkDescriptorSetLayout m_descriptorSetLayout;
     VkDescriptorPool m_descriptorPool;
     VkDescriptorSet m_descriptorSet;
