@@ -202,6 +202,11 @@ void main() {
         // Interpolated once per pixel (MSAA) they alias into moire, interpolated per sample (SSAA) they average towards gray.
         vec2 ndc = clipPosition.xy / clipPosition.w;
         result = vec3(step(0.5, fract(dot(ndc, vec2(0.8, 0.6)) * 2000.0)));
+    } else if (debugView == 4) {
+        // Mip level of the environment the hardware selects from the implicit derivatives of R (differences across the 2x2 quad):
+        // black is the full resolution, white the coarsest level (the average of a whole cube face)
+        float lod = textureQueryLod(env, R).x;
+        result = vec3(lod / float(textureQueryLevels(env) - 1));
     }
 
     outColor = vec4(result, 1.0);

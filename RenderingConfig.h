@@ -12,6 +12,7 @@ struct RenderingConfig {
         ShadingRate = 1,
         BackfacingNormals = 2,
         InterpolationRate = 3,
+        EnvironmentLod = 4,
     };
 
     VkSurfaceFormatKHR surfaceFormat;
@@ -182,7 +183,7 @@ bool renderingConfigGui(
         }
     }
     {
-        static const std::array labels = { "Off", "Shading rate", "Backfacing normals", "Interpolation rate" };
+        static const std::array labels = { "Off", "Shading rate", "Backfacing normals", "Interpolation rate", "Environment LOD" };
         int index = static_cast<int>(config.debugView);
         if (ImGui::Combo("Debug view", &index, labels.data(), labels.size())) {
             changed = true;
